@@ -132,6 +132,33 @@ def test_size_prior_is_on_by_default_and_can_be_switched_off(tmp_path, monkeypat
     assert load_classifier(checkpoint, device="cpu").size_prior is None
 
 
+def test_size_prior_picks_the_part_of_the_right_size(tmp_path):
+    """The CNN gives both parts the same score: then the measured size alone
+    decides, and it must decide for the part of that size (the prior is added
+    to the scores, not subtracted)."""
+    from test_shape_model import _rectangle_crop
+
+    from legorec.shape.size_prior import SizePrior
+
+    model = SmallCNN(2, width=8)
+    torch.nn.init.zeros_(model.fc.weight)  # every crop: score 0 for each part
+    torch.nn.init.zeros_(model.fc.bias)
+    path = tmp_path / "shape.pt"
+    config = {"size": 96, "width": 8, "dropout": 0.3}
+    save_checkpoint(path, model, ["3003", "3004"], {}, config, "test")
+    prior = SizePrior.fit(
+        {  # brick 1x2: 20 x 10 mm, brick 2x2: 20 x 18 mm
+            "3004": [(20.0, 10.0), (20.4, 10.2), (19.7, 9.9)],
+            "3003": [(20.0, 18.0), (19.6, 17.8), (20.3, 18.3)],
+        }
+    )
+    classifier = ShapeClassifier(path, size_prior=prior)
+
+    answers = classifier.predict([_rectangle_crop(20, 10), _rectangle_crop(20, 18)])
+
+    assert [part for part, _ in answers] == ["3004", "3003"]
+
+
 def test_pipeline_names_every_brick_it_finds(tmp_path, monkeypatch):
     from legorec import pipeline
 

@@ -49,8 +49,9 @@ def test_macro_f1_same_as_sklearn():
 
 
 def test_one_answer_per_group_from_the_mean_probability():
-    # group "a": one image clearly class 0, one weakly class 1 -> mean says 0
-    logits = np.array([[5.0, 0.0], [0.0, 0.5], [0.0, 3.0]])
+    # group "a": the first image weakly says class 1, the second clearly
+    # class 0 -> the mean says 0 (the first image alone would be wrong)
+    logits = np.array([[0.0, 0.5], [5.0, 0.0], [0.0, 3.0]])
     y = np.array([0, 0, 1])
     assert group_top1(logits, y, ["a", "a", "b"]) == {"a": True, "b": True}
 
