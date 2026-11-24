@@ -141,7 +141,10 @@ YOLO-seg finds the bricks (one class "brick", see
 3. Wrong outlines: `python scripts/cvat_labels.py pack`, correct them in
    CVAT, `python scripts/cvat_labels.py unpack <export.zip>`. The corrected
    labels go to `data/labels/sheets/<photo>.txt` (**commit them**);
-   `export_yolo.py` uses them instead of the drafts.
+   `export_yolo.py` uses them instead of the drafts. Only labels you changed
+   in CVAT are stored: the export also holds the photos nobody touched. If
+   you looked at every photo and some were right as they were, add
+   `--all-checked`.
 4. `yolo segment train data=data/processed/yolo_bricks/data.yaml
    model=yolo26n-seg.yaml imgsz=1024` (needs `pip install -e .[detect]`).
 5. Copy `runs/segment/train/weights/best.pt` to `models/bricks_yolo.pt`.
