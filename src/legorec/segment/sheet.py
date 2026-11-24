@@ -26,13 +26,21 @@ _DETECTOR = cv2.aruco.ArucoDetector(
 def brick_area(photo, px_per_mm=PX_PER_MM):
     """Return the brick area of a BGR photo, warped flat, or None.
 
-    None means fewer than 4 markers were found.
+    None means fewer than 4 markers were found. Raises ValueError if `photo`
+    is None: cv2.imread returns None for a file it cannot read (a broken file;
+    on Windows also a path with umlauts). Without this check OpenCV stops with
+    an assertion that does not say what is wrong.
     """
     return warp_region(photo, AREA_MM, px_per_mm)
 
 
 def sheet_homography(photo, px_per_mm=PX_PER_MM):
-    """Find the 4 ArUco markers and return the homography to sheet pixels, or None."""
+    """Find the 4 ArUco markers and return the homography to sheet pixels, or None.
+
+    Raises ValueError if `photo` is None (cv2.imread could not read the file).
+    """
+    if photo is None:
+        raise ValueError("no image: cv2.imread could not read the file")
     corners, ids, _ = _DETECTOR.detectMarkers(photo)
     if ids is None:
         return None

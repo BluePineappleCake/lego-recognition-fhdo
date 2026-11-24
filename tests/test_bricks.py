@@ -31,6 +31,13 @@ def test_a_photo_without_markers_is_refused():
         bricks_on_sheet(np.full((300, 300, 3), 255, np.uint8))
 
 
+def test_an_unreadable_photo_gives_a_clear_error():
+    # cv2.imread returns None for a file it cannot read; the scripts catch
+    # ValueError, not the assertion OpenCV would raise
+    with pytest.raises(ValueError, match="could not read"):
+        bricks_on_sheet(None)
+
+
 def test_a_piece_inside_a_surer_brick_is_dropped():
     whole = np.zeros((10, 10), bool)
     whole[1:9, 2:4] = True  # a long brick

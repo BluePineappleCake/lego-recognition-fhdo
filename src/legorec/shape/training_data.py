@@ -167,7 +167,12 @@ def _own_photo_crops(config: TrainConfig) -> SourceData:
             if photo.part not in wanted:
                 continue
             names[photo.part] = photo.folder
-            for crop in bricks_on_sheet(cv2.imread(photo.path)):
+            try:
+                found = bricks_on_sheet(cv2.imread(photo.path))
+            except ValueError as error:  # no markers, or the file cannot be read
+                print(f"[data] own_photos: left out {photo.group}: {error}")
+                continue
+            for crop in found:
                 arrays.append(preprocess_crop(crop, config.size))
                 parts.append(photo.part)
         x = (

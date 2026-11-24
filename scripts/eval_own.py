@@ -100,12 +100,12 @@ def sheet_bricks(split, known):
     chosen = sorted((p for p in chosen if p.part in known), key=lambda p: p.group)
 
     session_of = photo_sessions(photos)  # from all photos: the same for every split
-    bricks, crops, no_markers, empty = [], [], [], []
+    bricks, crops, left_out, empty = [], [], [], []
     for photo in chosen:
         try:
             found = bricks_on_sheet(cv2.imread(photo.path))
-        except ValueError:
-            no_markers.append(photo.group)
+        except ValueError as error:  # no markers, or the file cannot be read
+            left_out.append((photo.group, error))
             continue
         if not found:
             empty.append(photo.group)
@@ -121,8 +121,8 @@ def sheet_bricks(split, known):
             )
             crops.append(crop)
     print(f"[data] YOLO on {len(chosen)} {split} photos")
-    if no_markers:
-        print(f"[warn] markers not found, photo left out: {', '.join(no_markers)}")
+    for group, error in left_out:
+        print(f"[warn] photo left out, {group}: {error}")
     if empty:
         print(f"[warn] no brick found (wrong in photo_top1): {', '.join(empty)}")
     if split != "test":

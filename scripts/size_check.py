@@ -29,8 +29,13 @@ def train_sheet_crops() -> dict[str, list]:
     train = load_or_create_sheet_split(photos)[0]["train"]
     crops_per_part = defaultdict(list)
     for photo in train:
-        if photo.part != "MIXED":
-            crops_per_part[photo.part] += bricks_on_sheet(cv2.imread(photo.path))
+        if photo.part == "MIXED":
+            continue
+        crops = crops_per_part[photo.part]  # a key even if no photo can be used
+        try:
+            crops += bricks_on_sheet(cv2.imread(photo.path))
+        except ValueError as error:  # no markers, or the file cannot be read
+            print(f"[skip] {photo.group}: {error}")
     return crops_per_part
 
 

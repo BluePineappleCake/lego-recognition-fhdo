@@ -83,7 +83,8 @@ def drop_inside(masks: list[np.ndarray], confidences) -> list[np.ndarray]:
 def bricks_on_sheet(photo: np.ndarray, model=None) -> list[BrickCrop]:
     """Photo of the capture sheet (BGR, as cv2.imread gives it) -> BrickCrops.
 
-    Raises ValueError if the 4 markers are not found.
+    Raises ValueError if the 4 markers are not found or the photo is None
+    (cv2.imread could not read the file).
     """
     area = brick_area(photo, PX_PER_MM)
     if area is None:
