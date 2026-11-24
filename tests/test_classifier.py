@@ -82,6 +82,42 @@ def test_checkpoint_of_a_real_run_loads_without_pickled_code(tmp_path):
     assert load_checkpoint(path)["cfg"] == config
 
 
+def test_checkpoint_stores_its_preprocessing(tmp_path):
+    from legorec.shape.model import load_checkpoint
+    from legorec.shape.preprocess import PREPROCESS_VERSION
+
+    path = _save_tiny_checkpoint(tmp_path / "shape.pt")
+    assert load_checkpoint(path)["preprocess"] == PREPROCESS_VERSION
+
+
+def _with_preprocess_version(path, version):
+    """Rewrite a checkpoint as if it came from code with another preprocessing
+    (version None: from before checkpoints stored it)."""
+    saved = torch.load(path, weights_only=True)
+    if version is None:
+        del saved["preprocess"]
+    else:
+        saved["preprocess"] = version
+    torch.save(saved, path)
+    return path
+
+
+def test_a_model_of_other_preprocessing_loads_with_a_warning(tmp_path):
+    path = _with_preprocess_version(_save_tiny_checkpoint(tmp_path / "s.pt"), "mask1")
+    with pytest.warns(UserWarning, match="mask1"):
+        ShapeClassifier(path)
+
+
+def test_an_older_checkpoint_without_the_version_loads_quietly(tmp_path):
+    import warnings
+
+    path = _with_preprocess_version(_save_tiny_checkpoint(tmp_path / "s.pt"), None)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        ShapeClassifier(path)
+    assert not [w for w in caught if "preprocessing" in str(w.message)]
+
+
 def test_size_prior_is_on_by_default_and_can_be_switched_off(tmp_path, monkeypatch):
     from legorec.shape import size_prior
 

@@ -20,6 +20,7 @@ Confidences are softmax probabilities (0..1). They are not calibrated yet: on
 real photos the model can be wrong with 70-80 %.
 """
 
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -28,7 +29,7 @@ import torch
 from legorec.paths import shape_model_path
 from legorec.shape.augment import normalize
 from legorec.shape.model import SmallCNN, check_supported, load_checkpoint
-from legorec.shape.preprocess import preprocess_crop
+from legorec.shape.preprocess import PREPROCESS_VERSION, preprocess_crop
 from legorec.shape.size_prior import TABLE, SizePrior
 from legorec.types import BrickCrop
 
@@ -74,6 +75,7 @@ class ShapeClassifier:
     def __init__(self, checkpoint: str | Path, device: str = "cpu", size_prior=None):
         saved = load_checkpoint(checkpoint, device)
         check_supported(saved)
+        _warn_if_other_preprocessing(saved, checkpoint)
         config = saved["cfg"]
 
         self.parts = list(saved["parts"])  # part numbers in the order of the outputs
@@ -120,3 +122,21 @@ class ShapeClassifier:
             images = normalize(torch.from_numpy(batch).unsqueeze(1))
             out.append(self.model(images.to(self.device)).cpu())
         return torch.cat(out).numpy()
+
+
+def _warn_if_other_preprocessing(saved: dict, checkpoint) -> None:
+    """Warn if the model was trained on crops preprocessed another way.
+
+    It still loads: a small change of preprocess.py may hardly matter, and
+    old models should stay comparable. But its answers can be worse than in
+    training. Checkpoints from before 2026-11-24 do not store the version.
+    """
+    trained_with = saved.get("preprocess")
+    if trained_with is not None and trained_with != PREPROCESS_VERSION:
+        warnings.warn(
+            f"{Path(checkpoint).name} was trained with preprocessing "
+            f"{trained_with!r}, this code uses {PREPROCESS_VERSION!r}: its "
+            "answers can be worse than in training. Train it again, or use the "
+            "code of that time (git log src/legorec/shape/preprocess.py).",
+            stacklevel=3,
+        )
