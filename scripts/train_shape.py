@@ -33,6 +33,7 @@ from torch import nn
 
 from legorec.eval.metrics import classification_metrics, error_breakdown
 from legorec.paths import MODELS_DIR
+from legorec.segment.single import mask_tag
 from legorec.shape.augment import augment_batch, denormalize
 from legorec.shape.batches import Batches
 from legorec.shape.model import SmallCNN, load_checkpoint, save_checkpoint
@@ -79,6 +80,7 @@ def start_wandb_run(config: TrainConfig, data: TrainData, sanity: bool):
         "n_classes": len(data.parts),
         "parts": data.parts,
         "preprocess": PREPROCESS_VERSION,
+        "masks": mask_tag(),  # how the training images were cut out
     }
     return wandb.init(
         project=config.project,

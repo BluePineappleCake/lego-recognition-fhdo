@@ -209,3 +209,24 @@ def test_deleting_a_render_builds_a_new_cache(tmp_path, monkeypatch):
 
     assert all(len(x) == len(parts) for x, parts in data.splits.values())
     assert sum(len(parts) for _, parts in data.splits.values()) == 19
+
+
+def test_other_mask_settings_build_a_new_cache(tmp_path, monkeypatch):
+    # the masks of the training images are made in legorec.segment.single, not
+    # in preprocess.py: a change there must not reuse the old crops
+    from legorec.data import renders
+    from legorec.segment import single
+    from legorec.shape.training_data import load_source
+
+    _no_yolo(monkeypatch)
+    monkeypatch.setenv("LEGOREC_PROCESSED", str(tmp_path / "cache"))
+    monkeypatch.setattr(renders, "SPLIT_FILES", {"own_renders": tmp_path / "own.csv"})
+    own = tmp_path / "own"
+    _write_renders(own, [f"3001 brick 2x4/3001_Red_0_{i}.jpeg" for i in range(20)])
+    config = TrainConfig(train_on=["own_renders"])
+    load_source("own_renders", config, own)
+
+    monkeypatch.setattr(single, "SINGLE_CANVAS", 640)
+    load_source("own_renders", config, own)
+
+    assert len(list((tmp_path / "cache").glob("own_renders_train_*.npz"))) == 2

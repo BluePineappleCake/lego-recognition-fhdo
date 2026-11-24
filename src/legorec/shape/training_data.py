@@ -80,15 +80,18 @@ def _preprocess_cached(items_per_split, prefix, split_hash, config) -> SourceDat
     """Items with .path / .part / .name per split -> SourceData (cached on disk).
 
     Every setting that changes the preprocessed images must be part of the
-    cache file name, otherwise an old cache would be reused without warning.
-    So are the image files themselves (_files_id).
+    cache file name, otherwise an old cache would be reused without warning:
+    the image size, PREPROCESS_VERSION, the mask settings (mask_tag), the
+    split, the YOLO model, and the image files themselves (_files_id).
     The cache holds all parts of the source; the model's classes are picked
     later (load_training_data), so one cache serves every class list.
     """
     from legorec.segment.bricks import brick_model_id  # another YOLO, other masks
+    from legorec.segment.single import mask_tag  # other mask settings, other crops
 
     cache_tag = (
-        f"{config.size}_{PREPROCESS_VERSION}_{split_hash}_yolo{brick_model_id()}"
+        f"{config.size}_{PREPROCESS_VERSION}_{mask_tag()}_{split_hash}"
+        f"_yolo{brick_model_id()}"
     )
     splits, names = {}, {}
     for split in ("train", "val", "test"):
