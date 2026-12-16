@@ -28,6 +28,16 @@ def brick_area(photo, px_per_mm=PX_PER_MM):
 
     None means fewer than 4 markers were found.
     """
+    return warp_region(photo, AREA_MM, px_per_mm)
+
+
+def warp_region(photo, region_mm, px_per_mm=PX_PER_MM):
+    """Any rectangle of the sheet, warped flat, or None.
+
+    region_mm: x from, x to, y from, y to in mm relative to marker 0, like
+    AREA_MM. Used for the brick area and for the grey card (legorec.colour).
+    None means fewer than 4 markers were found.
+    """
     corners, ids, _ = _DETECTOR.detectMarkers(photo)
     if ids is None:
         return None
@@ -41,7 +51,7 @@ def brick_area(photo, px_per_mm=PX_PER_MM):
     seen = np.array([found[i] for i in sorted(found)], np.float64)
     wanted = np.array([MARKERS_MM[i] for i in sorted(found)], np.float64) * px_per_mm
     H, _ = cv2.findHomography(seen, wanted)
-    x0, x1, y0, y1 = AREA_MM
+    x0, x1, y0, y1 = region_mm
     shift = np.array(
         [[1, 0, -x0 * px_per_mm], [0, 1, -y0 * px_per_mm], [0, 0, 1]], np.float64
     )
