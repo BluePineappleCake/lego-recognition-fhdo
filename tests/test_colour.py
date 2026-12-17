@@ -99,7 +99,10 @@ def test_overexposed_card_is_refused():
         card_gains(np.full((10, 10, 3), 255, np.uint8))
 
 
-def test_sheet_gains_needs_the_card_position():
+def test_sheet_gains_needs_the_card_position(monkeypatch):
+    from legorec.colour import white_balance
+
+    monkeypatch.setattr(white_balance, "GREY_CARD_MM", None)
     with pytest.raises(ValueError, match="GREY_CARD_MM"):
         sheet_gains(np.zeros((100, 100, 3), np.uint8))
 

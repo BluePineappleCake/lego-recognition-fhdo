@@ -25,7 +25,7 @@ from legorec.segment.sheet import PX_PER_MM, warp_region
 # marker 0, like AREA_MM in legorec.segment.sheet. Take a rectangle a few mm
 # *inside* the card, so its edges and the paper are not in it. Check it with
 # `python scripts/show_grey_card.py <photo>`.
-GREY_CARD_MM: tuple[float, float, float, float] | None = None
+GREY_CARD_MM: tuple[float, float, float, float] | None = (175.0, 219.0, 35.0, 111.0)
 
 CARD_REFLECTANCE = 0.18  # share of light the card reflects; check its datasheet
 CLIPPED = 250  # 8-bit value from which a pixel counts as overexposed

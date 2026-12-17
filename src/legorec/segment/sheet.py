@@ -55,5 +55,5 @@ def warp_region(photo, region_mm, px_per_mm=PX_PER_MM):
     shift = np.array(
         [[1, 0, -x0 * px_per_mm], [0, 1, -y0 * px_per_mm], [0, 0, 1]], np.float64
     )
-    size = ((x1 - x0) * px_per_mm, (y1 - y0) * px_per_mm)
+    size = (round((x1 - x0) * px_per_mm), round((y1 - y0) * px_per_mm))
     return cv2.warpPerspective(photo, shift @ H, size)
