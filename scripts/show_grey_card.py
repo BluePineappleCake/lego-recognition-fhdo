@@ -15,7 +15,7 @@ from pathlib import Path
 
 import cv2
 
-from legorec.colour.white_balance import GREY_CARD_MM, card_gains, grey_card
+from legorec.colour.white_balance import GREY_CARD_MM, sheet_gains
 from legorec.paths import processed_dir
 from legorec.segment.sheet import AREA_MM, MARKERS_MM, warp_region
 
@@ -65,7 +65,7 @@ def main():
         else:
             rect(flat, card_mm, (255, 0, 255))
             try:
-                gains = card_gains(grey_card(photo, card_mm))
+                gains = sheet_gains(photo, card_mm)
                 line += "gains R G B = " + " ".join(f"{g:.2f}" for g in gains)
             except ValueError as e:
                 line += str(e)

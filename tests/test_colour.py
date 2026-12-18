@@ -104,6 +104,21 @@ def test_almost_black_card_is_refused():
         card_gains(np.zeros((10, 10, 3), np.uint8))
 
 
+def test_missing_grey_card_is_refused():
+    paper = np.full((20, 20, 3), 200, np.uint8)
+    with pytest.raises(ValueError, match="missing"):
+        card_gains(paper, paper_rgb=paper)
+
+
+def test_sheet_gains_refuses_sheet_without_grey_card():
+    from test_segment import _fake_sheet
+
+    # Dim the sheet below CLIPPED so the empty white paper is not caught by overexposure
+    photo = (_fake_sheet().astype(np.float32) * 0.8).astype(np.uint8)
+    with pytest.raises(ValueError, match="missing"):
+        sheet_gains(photo)
+
+
 def test_sheet_gains_needs_the_card_position(monkeypatch):
     from legorec.colour import white_balance
 

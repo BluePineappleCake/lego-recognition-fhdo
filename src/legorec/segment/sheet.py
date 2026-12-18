@@ -31,13 +31,8 @@ def brick_area(photo, px_per_mm=PX_PER_MM):
     return warp_region(photo, AREA_MM, px_per_mm)
 
 
-def warp_region(photo, region_mm, px_per_mm=PX_PER_MM):
-    """Any rectangle of the sheet, warped flat, or None.
-
-    region_mm: x from, x to, y from, y to in mm relative to marker 0, like
-    AREA_MM. Used for the brick area and for the grey card (legorec.colour).
-    None means fewer than 4 markers were found.
-    """
+def sheet_homography(photo, px_per_mm=PX_PER_MM):
+    """Find the 4 ArUco markers and return the homography to sheet pixels, or None."""
     corners, ids, _ = _DETECTOR.detectMarkers(photo)
     if ids is None:
         return None
@@ -51,9 +46,25 @@ def warp_region(photo, region_mm, px_per_mm=PX_PER_MM):
     seen = np.array([found[i] for i in sorted(found)], np.float64)
     wanted = np.array([MARKERS_MM[i] for i in sorted(found)], np.float64) * px_per_mm
     H, _ = cv2.findHomography(seen, wanted)
+    return H
+
+
+def warp_with(photo, H, region_mm, px_per_mm=PX_PER_MM):
+    """Warp one rectangle of the sheet using a homography from sheet_homography."""
     x0, x1, y0, y1 = region_mm
     shift = np.array(
         [[1, 0, -x0 * px_per_mm], [0, 1, -y0 * px_per_mm], [0, 0, 1]], np.float64
     )
     size = (round((x1 - x0) * px_per_mm), round((y1 - y0) * px_per_mm))
     return cv2.warpPerspective(photo, shift @ H, size)
+
+
+def warp_region(photo, region_mm, px_per_mm=PX_PER_MM):
+    """Any rectangle of the sheet, warped flat, or None.
+
+    region_mm: x from, x to, y from, y to in mm relative to marker 0, like
+    AREA_MM. Used for the brick area and for the grey card (legorec.colour).
+    None means fewer than 4 markers were found.
+    """
+    H = sheet_homography(photo, px_per_mm)
+    return None if H is None else warp_with(photo, H, region_mm, px_per_mm)
