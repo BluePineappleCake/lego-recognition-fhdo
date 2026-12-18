@@ -20,6 +20,7 @@ explained in the [Glossary](#glossary).
 [Train the shape classifier](#train-the-shape-classifier) ·
 [Find and name the bricks on a sheet photo](#find-and-name-the-bricks-on-a-sheet-photo) ·
 [Use the pipeline in code](#use-the-pipeline-in-code) ·
+[Colour](#colour) ·
 [Code tour](#code-tour) ·
 [Working together](#working-together) ·
 [Glossary](#glossary)
@@ -35,7 +36,7 @@ Photo → Find bricks → Shape (CNN) + Colour → Inventory → "What can I bui
 | Capture | We photograph the bricks | Bricks on a printed capture sheet (template v2) with 4 ArUco markers, so every photo can be warped flat to the same scale (8 px/mm) | **in use**: 246 sheet photos of 19 parts |
 | Find bricks | Each brick is found and cut out | A YOLO-seg model with one class "brick", trained by us from scratch (the old colour threshold is in the Git tag `v1-legacy`) | **in use** on separated bricks; touching bricks and piles still open |
 | Shape | Each cut-out gets a part number, e.g. 3001 = brick 2×4 | CNN on greyscale cut-outs, trained on internet photos and renders plus our own renders; the size of the brick in mm (known from the sheet) weighs the answer | **in use**: 84 % of the bricks on our test photos right, see [Where we are](#where-we-are) |
-| Colour | Each brick gets a LEGO colour | White balance with the grey card, then the nearest measured LEGO colour | planned |
+| Colour | Each brick gets a LEGO colour | White balance with the grey card, then the nearest measured LEGO colour (CIEDE2000) | **code ready** (`legorec.colour`); measured reference colours still missing, see [Colour](#colour) |
 | Inventory | Everything is counted | Part, colour, count + confidence | planned |
 | Sets | We compare the inventory with official sets | Coverage and missing parts per set, using Rebrickable part lists | planned |
 
@@ -77,7 +78,9 @@ From the [experiment log](docs/experiments.md) (last entry: 2026-11-21):
   3022, 3004 vs 3023). From above they look and measure almost the same.
 - **Careful:** test and training photos come from the same photo sessions. A
   new session (other day, other light) as a frozen test is the next step.
-- **Not started:** colour, inventory, sets.
+- **Colour:** code and tests are in `legorec.colour` (`GREY_CARD_MM` set for
+  template v2); it still needs our measured reference colours.
+- **Not started:** inventory, sets.
 
 Open questions and next steps are at the top of the
 [experiment log](docs/experiments.md).
@@ -338,11 +341,47 @@ copy models\shape_ok1tq8ks.pt models\shape.pt   # macOS/Linux: cp models/shape_o
 The downloaded file is called `shape_<run id>.pt`; `ok1tq8ks` is the run of the
 current default (`shape_internet_own`, chosen on 2026-11-21).
 
+## Colour
+
+`legorec.colour` gives every brick a LEGO colour. Colour ids and names are
+Rebrickable's, so the inventory can be compared with set part lists directly.
+
+1. **White balance:** the grey card on the sheet is warped flat like the brick
+   area. Per channel, a gain turns its colour back into neutral 18 % grey; the
+   same gains remove the lamp colour and the exposure from every brick.
+2. **Measure:** the mask is shrunk by 1 mm, reflections and the darkest and
+   brightest 10 % of the pixels are dropped, the median goes to CIE Lab.
+3. **Name:** the nearest reference colour by CIEDE2000 (delta E). Its
+   `confidence` is shared with close colours (dark grey vs black) and is
+   **not calibrated**.
+
+```python
+from legorec.colour import Palette
+from legorec.pipeline import find_and_name
+
+palette = Palette.from_csv("data/reference/lego_colours.csv")
+for brick in find_and_name(photo, palette=palette):
+    print(brick.part, brick.colour.name, f"{brick.colour.confidence:.0%}")
+```
+
+**Still to do before it works on our photos:**
+
+1. List train photos (with the grey card on the sheet) on which all bricks
+   have one colour (`photo,colour_id`) and run
+   `python scripts/measure_colours.py <that.csv> --colors <Rebrickable colors.csv>`.
+   It writes `data/reference/lego_colours.csv`; commit it. Until then,
+   `Palette.from_rebrickable(colors_csv, ids=[...])` gives the nominal colours
+   (a first try only: real plastic on a photo looks different).
+2. Evaluate on the val photos (with the grey card): the true colours of the
+   MIXED photos are in `labels_mixed.csv`. (`GREY_CARD_MM` is set for
+   template v2; verify on new printouts with
+   `python scripts/show_grey_card.py <photo>`.)
+
 ## Code tour
 
 ```
-src/legorec/     reusable code: data/, segment/, shape/, eval/
-                 (planned: colour, inventory, sets)
+src/legorec/     reusable code: data/, segment/, shape/, colour/, eval/
+                 (planned: inventory, sets)
 configs/         one YAML file per training experiment
 data/splits/     versioned train/val/test file lists
 data/labels/     versioned labels corrected by hand (YOLO)
@@ -387,6 +426,11 @@ All files, by pipeline step:
 | `src/legorec/shape/training.py` | `TrainConfig` (all settings), one training epoch, evaluation |
 | `src/legorec/shape/augment.py`, `batches.py` | random rotation, zoom and lighting per batch; batches on the GPU |
 | `src/legorec/eval/metrics.py` | top-1, top-3, macro-F1, length errors, McNemar test |
+| **Colour** | |
+| `src/legorec/colour/white_balance.py` | the grey card on the sheet → gains per channel |
+| `src/legorec/colour/measure.py` | one Lab colour per brick from its mask |
+| `src/legorec/colour/palette.py` | reference LEGO colours (Rebrickable ids) and the nearest one |
+| `src/legorec/colour/lab.py` | sRGB → linear RGB → Lab, CIEDE2000 |
 
 **Scripts** (each explains its options at the top):
 
@@ -398,6 +442,8 @@ All files, by pipeline step:
 | `export_yolo.py`, `cvat_labels.py`, `show_labels.py` | YOLO labels: export, correct by hand in CVAT, check by eye |
 | `render_ldraw.py` | our own renders from the LDraw library (Blender) |
 | `size_check.py` | the size of every part in mm: the table of the size prior |
+| `show_grey_card.py` | draws where the code looks for the grey card, prints the gains |
+| `measure_colours.py` | our reference colours, measured on train photos |
 
 ## Working together
 
