@@ -10,6 +10,7 @@ Unknown term? See [How to read this log](#how-to-read-this-log).
 
 **Contents:** [Where we stand](#where-we-stand) ·
 [How to read this log](#how-to-read-this-log) ·
+[2026-12-18](#2026-12-18-hand-corrected-yolo-labels-imgsz768-for-1x6-bricks-and-tta) ·
 [2026-11-21](#2026-11-21-whole-pipeline-on-our-test-photos-internet--own-model-size-prior) ·
 [2026-11-20](#2026-11-20-finding-bricks-with-yolo-seg-one-class-brick) ·
 [2026-11-19](#2026-11-19-shape-models-on-our-own-photos) ·
@@ -23,7 +24,7 @@ Unknown term? See [How to read this log](#how-to-read-this-log).
 
 ## Where we stand
 
-State after the entry of 2026-11-21. Please update this section when you add
+State after the entry of 2026-12-18. Please update this section when you add
 an entry.
 
 Since 2026-11-21 `main` only keeps the way the team's model is trained
@@ -85,6 +86,19 @@ bricks are found by YOLO only.
 13. Training images cut out by YOLO instead of `brick_mask` (no shadow, as
     on the sheet): 0.821 → 0.844 on test with the size prior, better in all
     3 seeds. Default since 2026-11-21 (`mask: yolo`).
+14. Hand-corrected YOLO labels (`cvat_A`: 42 val/test photos, 122 bricks,
+    cast shadows removed, median area −12.6 %) show that YOLO finds every
+    brick (Precision/Recall @ 0.50 = 1.000) while real mask mAP50-95 is
+    0.604 on test (mean IoU 0.821) instead of the inflated draft score.
+15. Fixing the 19 `1×6`/`MIXED` train labels (11 had cut-off ends or a false
+    positive) and retraining YOLO-seg from scratch at `imgsz=768` with
+    `flipud=0.5` fixes the P3 box-limit clipping on horizontal/vertical
+    `1×6` bricks (1×6 test Recall@0.75: 0.444 → 0.778, 0 false positives,
+    2.2 ms inference) and lifts the whole pipeline on test (3 seeds, refitted
+    size prior) from 0.844 to 0.862 top-1 (macro-F1 0.837 → 0.862; 3009
+    0.56 → 0.67, 3666 0.83 → 1.00). Default `IMGSZ = 768` since 2026-12-18.
+    TTA (4×/8×) in the shape CNN was tested and not adopted (0.0 pp on val
+    with size prior, McNemar p = 1.0).
 
 **Open**
 
@@ -113,9 +127,9 @@ bricks are found by YOLO only.
 - [ ] A new photo session as a frozen test (2026-11-21).
 - [ ] YOLO vs `find_bricks` on photos with touching bricks and piles
       (2026-11-20). `find_bricks` is in the Git tag `v1-legacy`.
-- [ ] Correct the uncorrected val / test sheet photos in CVAT (`export_yolo.py`
-      lists them first in `review.csv`). Until then, the YOLO mAP on val /
-      test is measured against drafts, not against the truth (2026-11-21).
+- [ ] Correct the remaining uncorrected val / test sheet photos in CVAT
+      (`cvat_A`, 42 photos, done on 2026-12-18; `cvat_B`, 41 photos, still
+      open).
 - [ ] Shadows: `brick_mask` counts the shadow as brick. Fix it, then check on
       renders that nothing gets worse (`scripts/check_preprocess.py`, removed
       on 2026-11-21, in the Git history). Partly done: training images now
@@ -177,6 +191,88 @@ Code versions in the column *Code*:
 | one way | same `PREPROCESS_VERSION`: only the way of `shape_internet_own` is left (Kaggle renders, size feature, `contrast: none`, `brick_mask` training images and their settings removed; tag `v1-legacy`). The scores of `ok1tq8ks` are unchanged, bit for bit (9 sheet crops, 4 internet photos). A new run with the same seed is not bit-identical to before: the removed size-noise step drew random numbers. Cache names changed, caches are rebuilt. |
 | yolo only |  the colour-threshold finder (`find_bricks`, `--method threshold`, `--source threshold`) and the hand-checked crops (`--source crops`, `data/raw/own_crops`) are gone (tag `v1-legacy`); `eval_own.py` only evaluates the whole pipeline on the sheet photos. `export_yolo.py` drafts labels with YOLO instead of `find_bricks`. Results of `ok1tq8ks` unchanged (0.830 top-1 on test with the size prior). |
 | structure | current code: `legorec.pipeline`, `ShapeClassifier` only takes BrickCrops (`legorec.shape.classifier`), training split into `training.py` / `training_data.py`; no change in behaviour (scores of `ok1tq8ks` bit for bit the same, same cache files). |
+
+## 2026-12-18: Hand-corrected YOLO labels, imgsz=768 for 1×6 bricks, and TTA
+
+**Question:** How accurate is YOLO-seg against real hand-corrected labels
+instead of draft labels? Why does YOLO cut off the ends of `1×6` bricks
+(`3009`, `3666`, `MIXED`), and does fixing the `1×6` train labels + changing
+`imgsz` solve it? Does test-time augmentation (TTA) in the shape CNN help on
+our photos?
+
+**Setup:**
+
+- Hand-corrected labels in CVAT (`data/labels/sheets/`, cast shadows excluded):
+  - `cvat_A`: 42 val/test photos (14 val / 40 bricks, 28 test / 82 bricks;
+    122 bricks total), kept strictly out of YOLO training.
+  - `1×6` + `MIXED` train photos: all 19 train photos (`3009`, `3666`,
+    `MIXED`), of which 11 had cut-off brick ends and `3666_IMG_3516` had a
+    false-positive background blob (3 → 2 polygons).
+- YOLO-seg trained from scratch (`yolo26n-seg.yaml`, `pretrained=False`,
+  100 epochs, `batch=16`, `seed=0`, 162 train / 28 val photos).
+- Whole-pipeline evaluation: the 3 team seeds of `shape_internet_own`
+  (`ok1tq8ks`, `64ufe2rs`, `8837hoe4`) on `val` (87 bricks) and `test`
+  (171 bricks), with and without `SizePrior` (refitted on `train` for the
+  new YOLO model via `scripts/size_check.py`).
+
+**Result 1: Draft vs. hand-corrected YOLO labels (`models/bricks_yolo.pt` old `1024` on `cvat_A`):**
+
+Removing cast shadows shrank mask areas by −12.6 % (median). Scoring the old
+`1024` YOLO against the hand labels vs. its own drafts:
+
+| Subset (`cvat_A`) | Metric | vs. Draft | vs. Hand | Diff |
+|---|---|---:|---:|---:|
+| Test (28 photos, 82 bricks) | Precision / Recall @ 0.50 | 1.000 | **1.000** | ±0.000 |
+| | Precision / Recall @ 0.75 | 1.000 | **0.720** | −0.280 |
+| | Mask mAP50-95 | 1.000 | **0.604** | −0.396 |
+| | Mean / Median IoU | 0.993 | **0.821** / 0.817 | −0.172 |
+| All (42 photos, 122 bricks) | Mask mAP50-95 | 1.000 | **0.625** | −0.375 |
+| | Mean IoU | 0.993 | **0.836** | −0.156 |
+
+YOLO finds every single brick (122/122), but draft-based mAP50-95 was an
+inflated self-comparison; real mask sharpness is lower mainly because YOLO
+learned cast shadows from the old draft training masks.
+
+**Result 2: Fixing `1×6` clipping — why `imgsz=768` beats `1024` and `640`:**
+
+Retraining at `imgsz=1024` with the 19 fixed `1×6` train labels alone barely
+helped (`test` mAP50-95 `0.604 → 0.614`): diagonal `1×6` bricks improved,
+but strictly horizontal/vertical `1×6` bricks (`MIXED_IMG_8844`,
+`MIXED_IMG_8847`, `3009_IMG_8820`, `3666_IMG_3524`) were still cut off with
+a straight axis-aligned line. Cause: at `imgsz=1024`, a `1×6` brick is
+~`317 × 50 px` — narrow enough to land on stride-8 P3, whose `reg_max=16`
+box head caps box length at ~`240 px`. At `imgsz=768`, a `1×6` brick is
+~`238 px` (fits inside P3) while preserving fine mask resolution:
+
+| YOLO variant (from scratch, 100 ep) | Test P/R @ 0.50 | Test P/R @ 0.75 | Test mAP50-95 | 1×6+MIXED P/R @ 0.75 | 1×6+MIXED mAP50-95 | 1×6+MIXED Med IoU |
+|---|---:|---:|---:|---:|---:|---:|
+| Old `1024` (draft train) | 1.000 / 1.000 | 0.720 | 0.604 | 0.444 | 0.555 | 0.734 |
+| New `1024` (fixed 1×6 train) | 1.000 / 1.000 | 0.732 | 0.614 | 0.556 | 0.563 | 0.759 |
+| New `640` + `degrees=180` + `flipud=0.5` | 0.976 / 1.000 (2 FP) | 0.679 / 0.695 | 0.576 | 0.556 | 0.525 | 0.750 |
+| **New `768` + `flipud=0.5`** | **1.000 / 1.000** | **0.756** | 0.588 | **0.778** | **0.598** | **0.783** |
+
+Every single `1×6` / `MIXED` test photo improved with `768` (`3666_IMG_3524`
++0.087, `3009_IMG_3530` +0.057, `3009_IMG_8820` +0.029, `MIXED_IMG_8847`
++0.029, `3666_IMG_3428` +0.019; `MIXED_IMG_8844` clean 3/3 bricks unclipped;
+inference 4.4 ms → 2.2 ms). Adopted as new `models/bricks_yolo.pt` with
+`IMGSZ = 768` in `src/legorec/segment/bricks.py` and rebuilt
+`data/reference/part_sizes.csv`.
+
+**Result 3: Whole pipeline (3 seeds of `shape_internet_own`, with size prior) and TTA:**
+
+| Variant (mean over 3 seeds, size prior ON) | Val Top-1 | Test Top-1 `[min, max]` | Test Macro-F1 | `3009` (1×6) | `3666` (1×6) |
+|---|---:|---|---:|---:|---:|
+| Old YOLO `1024` (baseline) | 0.866 | 0.844 [0.830, 0.860] | 0.837 | 0.56 | 0.83 |
+| **New YOLO `768` (refitted size prior)** | 0.851 | **0.862 [0.854, 0.865]** | **0.862** | **0.67** | **1.00** |
+| Old YOLO `1024` + TTA 4× | 0.866 | 0.862 [0.854, 0.865] | 0.855 | 0.67 | 0.83 |
+| New YOLO `768` + TTA 4× (refitted prior) | 0.854 | 0.867 [0.860, 0.877] | 0.866 | 0.67 | 1.00 |
+
+- Without the size prior, new `768` YOLO also beats `1024` on both splits
+  (`val` 0.636 → 0.659, `test` 0.665 → 0.674).
+- TTA (4× rotations / 8× dihedral) helps without size prior (+1.1–3.4 pp),
+  but with size prior gives ±0.0 pp on `val` (McNemar p = 1.000) and
+  non-significant gains on `test` (p = 0.125–1.000) at 4–8× compute cost.
+  **Conclusion:** keep `768` YOLO; do not adopt TTA.
 
 ## 2026-11-21: Whole pipeline on our test photos, internet + own model, size prior
 

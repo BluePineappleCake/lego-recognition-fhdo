@@ -26,7 +26,7 @@ from legorec.paths import brick_model_path
 from legorec.segment.sheet import PX_PER_MM, brick_area
 from legorec.types import BrickCrop
 
-IMGSZ = 1024  # as in training
+IMGSZ = 768  # as in training (1024 clips long 1x6 bricks at the P3 box limit)
 MARGIN = 25  # pixels around each brick (about 3 mm)
 INSIDE = 0.5  # a mask more than half inside a surer one is dropped
 
