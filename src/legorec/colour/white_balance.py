@@ -20,11 +20,9 @@ import numpy as np
 from legorec.colour.lab import srgb_to_linear
 from legorec.segment.sheet import PX_PER_MM, warp_region
 
-# TODO(Togzhan): measure where the grey card is on the printed sheet
-# (template v2): x from, x to, y from, y to in mm relative to the centre of
-# marker 0, like AREA_MM in legorec.segment.sheet. Take a rectangle a few mm
-# *inside* the card, so its edges and the paper are not in it. Check it with
-# `python scripts/show_grey_card.py <photo>`.
+# Grey card on template v2 (x 170-224, y 30-116 mm relative to marker 0),
+# inset by 5 mm on every side so its edges and the paper stay outside.
+# Check on a new printout with `python scripts/show_grey_card.py <photo>`.
 GREY_CARD_MM: tuple[float, float, float, float] | None = (175.0, 219.0, 35.0, 111.0)
 
 CARD_REFLECTANCE = 0.18  # share of light the card reflects; check its datasheet

@@ -70,6 +70,10 @@ def main():
     labs = defaultdict(list)
     with open(args.photos_csv, newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
+    if args.colors is not None:
+        unknown = sorted({int(r["colour_id"]) for r in rows} - names.keys())
+        if unknown:
+            raise SystemExit(f"colour ids not in {args.colors}: {unknown}")
     for row in rows:
         path = (own_photos_dir() / row["photo"]).resolve()
         if path not in train:

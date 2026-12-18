@@ -99,6 +99,11 @@ def test_overexposed_card_is_refused():
         card_gains(np.full((10, 10, 3), 255, np.uint8))
 
 
+def test_almost_black_card_is_refused():
+    with pytest.raises(ValueError, match="almost black"):
+        card_gains(np.zeros((10, 10, 3), np.uint8))
+
+
 def test_sheet_gains_needs_the_card_position(monkeypatch):
     from legorec.colour import white_balance
 
@@ -114,6 +119,20 @@ def test_brick_lab_ignores_edge_shadow_and_reflection():
     red = _rgb("C91A09")
     measured = brick_lab(_crop(red), gains=None)
     assert delta_e_2000(measured, hex_to_lab("C91A09")) < 1.0
+
+
+def test_empty_mask_raises_without_warning():
+    import warnings
+
+    empty = BrickCrop(
+        image=np.zeros((20, 20, 3), np.uint8),
+        mask=np.zeros((20, 20), bool),
+        bbox=(0, 0, 20, 20),
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="empty brick mask"):
+            brick_lab(empty)
 
 
 @pytest.mark.parametrize("cid, name, hex_rgb", COLOURS)
@@ -164,11 +183,22 @@ def test_palette_from_rebrickable_skips_pseudo_and_trans(tmp_path):
 
 def test_palette_csv_round_trip(tmp_path):
     palette = _palette()
-    palette.to_csv(tmp_path / "p.csv")
-    again = Palette.from_csv(tmp_path / "p.csv")
+    path = tmp_path / "p.csv"
+    palette.to_csv(path)
+    assert b"\r\n" not in path.read_bytes()
+    again = Palette.from_csv(path)
     assert again.ids == palette.ids and again.names == palette.names
     assert again.lab == pytest.approx(palette.lab, abs=0.01)
     assert again.subset([4, 0]).names == ["Red", "Black"]
+
+
+def test_palette_refuses_non_finite_lab(tmp_path):
+    with pytest.raises(ValueError, match="non-finite"):
+        Palette([4], ["Red"], np.array([[50.0, np.nan, 0.0]]), [1])
+    bad_csv = tmp_path / "bad.csv"
+    bad_csv.write_text("id,name,L,a,b,n_bricks\n4,Red,nan,0,0,1\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="non-finite"):
+        Palette.from_csv(bad_csv)
 
 
 def test_sheet_gains_find_the_card_on_a_sheet_photo():
@@ -182,3 +212,33 @@ def test_sheet_gains_find_the_card_on_a_sheet_photo():
     inner = (185, 215, 55, 95)  # a few mm inside the card
     gains = sheet_gains(photo, region_mm=inner)
     assert gains == pytest.approx(1 / np.array(lamp), rel=0.03)
+
+
+def test_find_and_name_adds_colour_when_palette_given(monkeypatch):
+    from test_segment import OFFSET, SCALE, _fake_sheet
+
+    from legorec import pipeline
+    from legorec.colour.white_balance import GREY_CARD_MM
+
+    lamp = (1.25, 1.0, 0.7)
+    photo = _fake_sheet()
+    x0, x1, y0, y1 = (round((v + OFFSET) * SCALE) for v in GREY_CARD_MM)
+    photo[y0 - 6 : y1 + 6, x0 - 6 : x1 + 6] = _card(lamp)[0, 0][::-1]
+    crop = _crop(_rgb("C91A09"), lamp=lamp)
+
+    class _DummyClassifier:
+        def predict(self, crops):
+            return [("3001", 0.95) for _ in crops]
+
+    monkeypatch.setattr(pipeline, "bricks_on_sheet", lambda p, m=None: [crop])
+    without = pipeline.find_and_name(photo, classifier=_DummyClassifier())
+    assert len(without) == 1 and without[0].colour is None
+
+    with_pal = pipeline.find_and_name(
+        photo, classifier=_DummyClassifier(), palette=_palette()
+    )
+    assert len(with_pal) == 1
+    assert with_pal[0].part == "3001"
+    assert with_pal[0].colour is not None
+    assert with_pal[0].colour.colour_id == 4
+    assert with_pal[0].colour.name == "Red"

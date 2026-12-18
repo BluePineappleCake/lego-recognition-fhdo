@@ -36,6 +36,8 @@ def colour_pixels(crop: BrickCrop, px_per_mm: float = PX_PER_MM) -> np.ndarray:
         if inner.sum() >= MIN_PIXELS:  # a tiny brick keeps its whole mask
             mask = inner
     pixels = crop.image[mask]
+    if len(pixels) == 0:
+        return pixels
     clipped = (pixels >= CLIPPED).any(axis=1)
     # Reflections are small. If most of the brick is clipped, the brick itself
     # is too bright for the photo (a white brick): dropping those pixels would

@@ -36,7 +36,7 @@ Photo → Find bricks → Shape (CNN) + Colour → Inventory → "What can I bui
 | Capture | We photograph the bricks | Bricks on a printed capture sheet (template v2) with 4 ArUco markers, so every photo can be warped flat to the same scale (8 px/mm) | **in use**: 246 sheet photos of 19 parts |
 | Find bricks | Each brick is found and cut out | A YOLO-seg model with one class "brick", trained by us from scratch (the old colour threshold is in the Git tag `v1-legacy`) | **in use** on separated bricks; touching bricks and piles still open |
 | Shape | Each cut-out gets a part number, e.g. 3001 = brick 2×4 | CNN on greyscale cut-outs, trained on internet photos and renders plus our own renders; the size of the brick in mm (known from the sheet) weighs the answer | **in use**: 84 % of the bricks on our test photos right, see [Where we are](#where-we-are) |
-| Colour | Each brick gets a LEGO colour | White balance with the grey card, then the nearest measured LEGO colour (CIEDE2000) | **code ready** (`legorec.colour`); grey card position and measured colours still missing, see [Colour](#colour) |
+| Colour | Each brick gets a LEGO colour | White balance with the grey card, then the nearest measured LEGO colour (CIEDE2000) | **code ready** (`legorec.colour`); measured reference colours still missing, see [Colour](#colour) |
 | Inventory | Everything is counted | Part, colour, count + confidence | planned |
 | Sets | We compare the inventory with official sets | Coverage and missing parts per set, using Rebrickable part lists | planned |
 
@@ -78,8 +78,8 @@ From the [experiment log](docs/experiments.md) (last entry: 2026-11-21):
   3022, 3004 vs 3023). From above they look and measure almost the same.
 - **Careful:** test and training photos come from the same photo sessions. A
   new session (other day, other light) as a frozen test is the next step.
-- **Colour:** code and tests are in `legorec.colour`; it still needs the
-  position of the grey card on the sheet and our measured reference colours.
+- **Colour:** code and tests are in `legorec.colour` (`GREY_CARD_MM` set for
+  template v2); it still needs our measured reference colours.
 - **Not started:** inventory, sets.
 
 Open questions and next steps are at the top of the
@@ -366,18 +366,16 @@ for brick in find_and_name(photo, palette=palette):
 
 **Still to do before it works on our photos:**
 
-1. Measure where the grey card is on the printed sheet and set
-   `GREY_CARD_MM` in `src/legorec/colour/white_balance.py` (mm from marker 0,
-   a few mm inside the card). Check it with
-   `python scripts/show_grey_card.py <photo>`.
-2. List train photos on which all bricks have one colour
-   (`photo,colour_id`) and run
+1. List train photos (with the grey card on the sheet) on which all bricks
+   have one colour (`photo,colour_id`) and run
    `python scripts/measure_colours.py <that.csv> --colors <Rebrickable colors.csv>`.
    It writes `data/reference/lego_colours.csv`; commit it. Until then,
    `Palette.from_rebrickable(colors_csv, ids=[...])` gives the nominal colours
    (a first try only: real plastic on a photo looks different).
-3. Evaluate on the val photos: the true colours of the MIXED photos are in
-   `labels_mixed.csv`.
+2. Evaluate on the val photos (with the grey card): the true colours of the
+   MIXED photos are in `labels_mixed.csv`. (`GREY_CARD_MM` is set for
+   template v2; verify on new printouts with
+   `python scripts/show_grey_card.py <photo>`.)
 
 ## Code tour
 

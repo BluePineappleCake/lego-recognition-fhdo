@@ -56,6 +56,8 @@ class Palette:
             raise ValueError("colour ids must be unique")
         if not self.ids:
             raise ValueError("empty palette")
+        if not np.all(np.isfinite(self.lab)):
+            raise ValueError("palette contains non-finite Lab values")
 
     def nearest(self, lab, k: int = 1) -> list[ColourMatch]:
         """The k nearest colours to one Lab value, nearest first.
@@ -134,7 +136,7 @@ class Palette:
     def to_csv(self, path) -> None:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         with open(path, "w", newline="", encoding="utf-8") as f:
-            w = csv.writer(f)
+            w = csv.writer(f, lineterminator="\n")
             w.writerow(["id", "name", "L", "a", "b", "n_bricks"])
             for cid, name, (L, a, b), n in zip(
                 self.ids, self.names, self.lab, self.n_bricks
