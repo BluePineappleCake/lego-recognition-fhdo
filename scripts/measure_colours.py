@@ -3,6 +3,8 @@ the colour step compares every brick with (legorec.colour.Palette).
 
     python scripts/measure_colours.py data/reference/colour_photos.csv \
         --colors data/raw/rebrickable/colors.csv
+    python scripts/measure_colours.py colour_photos.csv \
+        --photos-dir data/raw/colour_ref --colors data/raw/rebrickable/colors.csv
 
 colour_photos.csv lists photos on which *every* brick has the same colour:
 
@@ -10,14 +12,17 @@ colour_photos.csv lists photos on which *every* brick has the same colour:
     3001 brick 2x4/IMG_3415.jpg,4
     3001 brick 2x4/IMG_3416.jpg,1
 
-photo: path relative to data/raw/own_photos/; colour_id: Rebrickable's id
-(colors.csv from https://rebrickable.com/downloads/, also gives the names).
+photo: path relative to data/raw/own_photos/ (or --photos-dir); colour_id:
+Rebrickable's id (colors.csv from https://rebrickable.com/downloads/, also
+gives the names).
 
 Every brick on those photos is found by YOLO (bricks_on_sheet), white-
 balanced with the grey card and measured (legorec.colour.brick_lab). The
-median Lab per colour goes to data/reference/lego_colours.csv. Only photos of
-the train split count, so the test photos stay unseen; the others are listed
-and skipped. Run it again after new photos; then commit the table.
+median Lab per colour goes to data/reference/lego_colours.csv. Without
+--photos-dir, only photos of the train split of sheets.csv count, so the test
+photos stay unseen; the others are listed and skipped. Pass --photos-dir for
+a dedicated folder of single-colour reference photos outside own_photos/. Run
+it again after new photos; then commit the table.
 
 Needs GREY_CARD_MM in legorec/colour/white_balance.py and the YOLO model.
 """
@@ -56,6 +61,11 @@ def main():
     )
     parser.add_argument("photos_csv", help="photo,colour_id per line")
     parser.add_argument("--colors", help="Rebrickable colors.csv, for the names")
+    parser.add_argument(
+        "--photos-dir",
+        default=None,
+        help="folder of dedicated colour-reference photos (skips sheets.csv train check)",
+    )
     parser.add_argument("--out", default=str(TABLE))
     args = parser.parse_args()
 
@@ -66,7 +76,13 @@ def main():
     from legorec.segment import bricks_on_sheet
 
     names = read_names(args.colors)
-    train = train_photos()
+    if args.photos_dir is not None:
+        photos_root = Path(args.photos_dir)
+        train = None
+        print(f"[info] dedicated photos folder {photos_root} (split check off)")
+    else:
+        photos_root = own_photos_dir()
+        train = train_photos()
     labs = defaultdict(list)
     with open(args.photos_csv, newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
@@ -75,8 +91,8 @@ def main():
         if unknown:
             raise SystemExit(f"colour ids not in {args.colors}: {unknown}")
     for row in rows:
-        path = (own_photos_dir() / row["photo"]).resolve()
-        if path not in train:
+        path = (photos_root / row["photo"]).resolve()
+        if train is not None and path not in train:
             print(f"[skip] {row['photo']}: not in the train split")
             continue
         photo = cv2.imread(str(path))

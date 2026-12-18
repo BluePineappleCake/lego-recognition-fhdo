@@ -257,3 +257,51 @@ def test_find_and_name_adds_colour_when_palette_given(monkeypatch):
     assert with_pal[0].colour is not None
     assert with_pal[0].colour.colour_id == 4
     assert with_pal[0].colour.name == "Red"
+
+
+def test_find_bricks_cli_uses_palette_and_falls_back_without_grey_card(
+    monkeypatch, capsys
+):
+    import importlib.util
+
+    from test_segment import OFFSET, SCALE, _fake_sheet
+
+    from legorec import pipeline
+    from legorec.colour.white_balance import GREY_CARD_MM
+    from legorec.paths import REPO_ROOT
+
+    spec = importlib.util.spec_from_file_location(
+        "find_bricks", REPO_ROOT / "scripts" / "find_bricks.py"
+    )
+    find_bricks = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(find_bricks)
+
+    lamp = (1.25, 1.0, 0.7)
+    photo_with_card = _fake_sheet()
+    x0, x1, y0, y1 = (round((v + OFFSET) * SCALE) for v in GREY_CARD_MM)
+    photo_with_card[y0 - 6 : y1 + 6, x0 - 6 : x1 + 6] = _card(lamp)[0, 0][::-1]
+    crop = _crop(_rgb("C91A09"), lamp=lamp)
+
+    class _DummyClassifier:
+        def predict(self, crops):
+            return [("3001", 0.95) for _ in crops]
+
+    monkeypatch.setattr(pipeline, "bricks_on_sheet", lambda p, m=None: [crop])
+    monkeypatch.setattr(find_bricks, "bricks_on_sheet", lambda p, m=None: [crop])
+
+    _, labels = find_bricks.run_on_photo(
+        photo_with_card, _DummyClassifier(), None, _palette()
+    )
+    assert labels == ["3001 95% Red 100%"]
+
+    # --no-shape with palette: colour only
+    _, colour_only = find_bricks.run_on_photo(photo_with_card, None, None, _palette())
+    assert colour_only == ["Red 100%"]
+
+    # photo without grey card: warns and falls back to shape only
+    photo_no_card = (_fake_sheet().astype(np.float32) * 0.8).astype(np.uint8)
+    _, fallback = find_bricks.run_on_photo(
+        photo_no_card, _DummyClassifier(), None, _palette()
+    )
+    assert fallback == ["3001 95%"]
+    assert "grey card missing" in capsys.readouterr().out
