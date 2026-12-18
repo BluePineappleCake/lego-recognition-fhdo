@@ -24,6 +24,25 @@ from legorec.types import BrickCrop
 # PX_PER_MM), so YOLO sees what it was trained on
 SINGLE_LONG_SIDE = 20 * PX_PER_MM
 SINGLE_CANVAS = 512
+YOLO_CONF = 0.25  # a weaker YOLO mask counts as "nothing found"
+BRICK_MASK_THRESHOLD = 12.0  # colour distance of brick_mask, see there
+# Raise MASK_VERSION when the masks made here change in another way than
+# through the numbers above (a new step, other logic). mask_tag() is part of
+# the cache names of the training images, so old crops are not reused.
+MASK_VERSION = 1
+
+
+def mask_tag() -> str:
+    """Everything in this module that changes the masks of the training images.
+
+    Part of the cache file names (legorec.shape.training_data): change a
+    setting here and the training images are cut out again instead of being
+    loaded from a cache made with the old setting.
+    """
+    return (
+        f"m{MASK_VERSION}-long{SINGLE_LONG_SIDE}-canvas{SINGLE_CANVAS}"
+        f"-conf{YOLO_CONF:g}-thr{BRICK_MASK_THRESHOLD:g}"
+    )
 
 
 def single_brick_crops(images, model=None) -> tuple[list[BrickCrop], int]:
@@ -46,7 +65,10 @@ def single_brick_crops(images, model=None) -> tuple[list[BrickCrop], int]:
 
 
 def single_brick_masks(
-    images_rgb: list[np.ndarray], model=None, conf: float = 0.25, batch_size: int = 32
+    images_rgb: list[np.ndarray],
+    model=None,
+    conf: float = YOLO_CONF,
+    batch_size: int = 32,
 ) -> list[np.ndarray | None]:
     """Images with one brick each (internet photos, renders) -> YOLO masks.
 
@@ -98,7 +120,7 @@ def single_brick_masks(
     return masks
 
 
-def brick_mask(rgb: np.ndarray, thr: float = 12.0) -> np.ndarray:
+def brick_mask(rgb: np.ndarray, thr: float = BRICK_MASK_THRESHOLD) -> np.ndarray:
     """RGB image (H, W, 3) -> True for every pixel of the brick, by colour.
 
     Idea: the image border shows the background, and everything whose colour

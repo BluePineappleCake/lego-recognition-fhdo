@@ -54,7 +54,8 @@ def find_and_name(
         colour (step 4). The grey card position must be set
         (legorec.colour.white_balance.GREY_CARD_MM).
 
-    Raises ValueError if the 4 markers are not found.
+    Raises ValueError if the 4 markers are not found or the photo is None
+    (cv2.imread could not read the file).
     """
     if classifier is None:
         classifier = _team_classifier()

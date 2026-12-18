@@ -22,6 +22,8 @@ from legorec.types import BrickCrop
 
 # Change this whenever the images produced here change. It is part of the cache
 # file names, so a cache made with the old code is never reused by accident.
+# (The masks of the training images have their own tag: mask_tag in
+# legorec.segment.single.)
 # mask2: robust brick mask (#14). mask2-pad: square padded at the image edge.
 # mask2-pad-grey: numpy images get exactly PIL's grey values (#36).
 PREPROCESS_VERSION = "mask2-pad-grey"

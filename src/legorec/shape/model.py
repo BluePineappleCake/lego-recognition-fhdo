@@ -25,8 +25,11 @@ from pathlib import Path
 import torch
 from torch import nn
 
+from legorec.shape.preprocess import PREPROCESS_VERSION
+
 # 2: grey + contrast stretch + YOLO masks, no size input. Checkpoints without
-# "format" are older, see check_supported.
+# "format" are older, see check_supported. Since 2026-11-24 a checkpoint also
+# stores "preprocess" (PREPROCESS_VERSION); older ones have none.
 CHECKPOINT_FORMAT = 2
 
 
@@ -86,7 +89,8 @@ def save_checkpoint(path, model, parts, names, config, split_hash) -> None:
     """Save a trained model with everything ShapeClassifier needs to use it.
 
     config: the training settings as a dict; ShapeClassifier reads size, width
-    and dropout from it.
+    and dropout from it. The version of preprocess.py is stored too: the
+    model only works well on crops preprocessed the same way.
     """
     torch.save(
         {
@@ -96,6 +100,7 @@ def save_checkpoint(path, model, parts, names, config, split_hash) -> None:
             "names": names,
             "cfg": config,
             "split_hash": split_hash,
+            "preprocess": PREPROCESS_VERSION,
         },
         path,
     )

@@ -34,5 +34,23 @@ def test_brick_area_has_the_size_of_the_area():
     assert area.shape == ((y1 - y0) * 4, (x1 - x0) * 4, 3)
 
 
+def test_brick_area_shows_the_bricks_at_their_place_in_mm():
+    """Not only the right size: the warp must cut out the brick area itself.
+    In _fake_sheet the first red brick lies 20-40 mm down and 20-60 mm right
+    of the corner of the area, the second 83-103 mm down, 33-53 mm right."""
+    px_per_mm = 4
+    area = brick_area(_fake_sheet(), px_per_mm=px_per_mm)
+    red, blue = (40, 40, 200), (160, 90, 30)  # BGR
+
+    def colour_at(x_mm, y_mm):
+        return area[int(y_mm * px_per_mm), int(x_mm * px_per_mm)].astype(int)
+
+    assert np.allclose(colour_at(40, 30), red, atol=30)  # first brick
+    assert np.allclose(colour_at(43, 93), red, atol=30)  # second brick
+    assert np.allclose(colour_at(10, 10), blue, atol=30)  # area, no brick
+    assert np.allclose(colour_at(70, 30), blue, atol=30)  # right of the brick
+    assert np.allclose(colour_at(133, 153), blue, atol=30)  # far corner
+
+
 def test_no_markers_gives_none():
     assert brick_area(np.full((300, 300, 3), 255, np.uint8)) is None
