@@ -140,3 +140,42 @@ def test_size_prior_refuses_a_table_with_nan(tmp_path):
         file.write("4073,0,nan,nan,nan,nan,nan,nan\n")
     with pytest.raises(ValueError, match="4073"):
         SizePrior.load(table)
+
+
+def test_size_prior_fill_from_nominal_keeps_measured_and_calibrates_new(tmp_path):
+    from legorec.shape.size_prior import SizePrior
+
+    # Synthetic measured parts following exact linear law: mm = 1.0 * nom + 0.4 * height
+    measured = SizePrior.fit(
+        {
+            "3001": [(36.5, 20.5)] * 5,  # 32 x 16, h=11.2
+            "3023": [(17.9, 9.9)] * 5,  # 16 x 8,  h=4.8
+            "3020": [(33.9, 17.9)] * 5,  # 32 x 16, h=4.8
+        }
+    )
+    nominal = {
+        "3001": (32.0, 16.0, 11.2),
+        "3023": (16.0, 8.0, 4.8),
+        "3020": (32.0, 16.0, 4.8),
+        "3031": (32.0, 32.0, 4.8),  # unmeasured 4x4 plate -> ~33.9 x 33.9
+        "3069b": (16.0, 8.0, 3.2),  # unmeasured 1x2 tile  -> ~17.3 x 9.3
+    }
+    filled = measured.fill_from_nominal(nominal)
+
+    # Measured rows are never modified
+    for part in ("3001", "3023", "3020"):
+        assert filled.sizes[part] == measured.sizes[part]
+    # Unmeasured rows get n = 0 and physically accurate calibrated dimensions
+    assert filled.sizes["3031"][4] == 0
+    assert filled.sizes["3069b"][4] == 0
+    assert abs(np.exp(filled.sizes["3031"][0]) - 33.9) < 0.3
+    assert abs(np.exp(filled.sizes["3031"][1]) - 33.9) < 0.3
+    assert abs(np.exp(filled.sizes["3069b"][0]) - 17.3) < 0.3
+    assert abs(np.exp(filled.sizes["3069b"][1]) - 9.3) < 0.3
+
+    # Round-trip through CSV and verify likelihood preference on a 4x4 crop
+    table = tmp_path / "part_sizes.csv"
+    filled.save(table)
+    loaded = SizePrior.load(table)
+    ll = loaded.log_likelihood([_rectangle_crop(33.9, 33.9)], ["3031", "3069b", "3023"])
+    assert ll[0, 0] > ll[0, 1] and ll[0, 0] > ll[0, 2]

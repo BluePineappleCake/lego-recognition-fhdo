@@ -86,6 +86,79 @@ class SizePrior:
             sizes[part] = (long_mm, short_mm, long_sd, short_sd, len(logs))
         return cls(sizes)
 
+    def fill_from_nominal(
+        self, nominal_mm: dict[str, tuple[float, float, float]]
+    ) -> "SizePrior":
+        """Fill unmeasured parts from nominal CAD sizes (long, short, height) in mm.
+
+        Fits a shared 2-parameter linear model (`measured = a * nominal + b * height`)
+        on the empirically measured parts (`n > 0`) that appear in `nominal_mm` to
+        account for sheet perspective and side-wall projection. Unmeasured parts
+        receive `n = 0` and conservative log-space spreads combining the mean
+        empirical spread with leave-one-part-out calibration RMSE in quadrature.
+        Measured rows are never overwritten.
+        """
+        measured = [
+            part
+            for part, row in sorted(self.sizes.items())
+            if row[4] > 0 and part in nominal_mm
+        ]
+        if len(measured) < 2:
+            raise ValueError(
+                "need at least 2 measured parts in nominal_mm to calibrate size prior"
+            )
+
+        x_long = np.array(
+            [[nominal_mm[p][0], nominal_mm[p][2]] for p in measured], dtype=np.float64
+        )
+        x_short = np.array(
+            [[nominal_mm[p][1], nominal_mm[p][2]] for p in measured], dtype=np.float64
+        )
+        y_long = np.array([np.exp(self.sizes[p][0]) for p in measured])
+        y_short = np.array([np.exp(self.sizes[p][1]) for p in measured])
+
+        coef, *_ = np.linalg.lstsq(
+            np.vstack([x_long, x_short]), np.concatenate([y_long, y_short]), rcond=None
+        )
+
+        # Leave-one-part-out log RMSE to capture calibration error honestly
+        loo_long, loo_short = [], []
+        for i in range(len(measured)):
+            keep = [j for j in range(len(measured)) if j != i]
+            c_i, *_ = np.linalg.lstsq(
+                np.vstack([x_long[keep], x_short[keep]]),
+                np.concatenate([y_long[keep], y_short[keep]]),
+                rcond=None,
+            )
+            loo_long.append(
+                np.log(max(float(x_long[i] @ c_i), 1.0)) - np.log(y_long[i])
+            )
+            loo_short.append(
+                np.log(max(float(x_short[i] @ c_i), 1.0)) - np.log(y_short[i])
+            )
+
+        emp_sd_long = float(np.mean([self.sizes[p][2] for p in measured]))
+        emp_sd_short = float(np.mean([self.sizes[p][3] for p in measured]))
+        cal_sd_long = float(np.sqrt(np.mean(np.square(loo_long))))
+        cal_sd_short = float(np.sqrt(np.mean(np.square(loo_short))))
+        sd_long = max(MIN_SD, float(np.hypot(emp_sd_long, cal_sd_long)))
+        sd_short = max(MIN_SD, float(np.hypot(emp_sd_short, cal_sd_short)))
+
+        filled = dict(self.sizes)
+        for part, (nom_long, nom_short, nom_height) in sorted(nominal_mm.items()):
+            if part in filled:
+                continue
+            pred_long = max(float(coef[0] * nom_long + coef[1] * nom_height), 1.0)
+            pred_short = max(float(coef[0] * nom_short + coef[1] * nom_height), 1.0)
+            filled[part] = (
+                float(np.log(pred_long)),
+                float(np.log(pred_short)),
+                sd_long,
+                sd_short,
+                0,
+            )
+        return SizePrior(filled, px_per_mm=self.px_per_mm, path=self.path)
+
     @classmethod
     def load(cls, path=TABLE) -> "SizePrior":
         with open(path, newline="", encoding="utf-8") as file:

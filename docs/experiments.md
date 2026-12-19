@@ -10,6 +10,7 @@ Unknown term? See [How to read this log](#how-to-read-this-log).
 
 **Contents:** [Where we stand](#where-we-stand) ·
 [How to read this log](#how-to-read-this-log) ·
+[2026-12-19](#2026-12-19-stage-1-class-expansion-19--41-parts-and-ldraw-size-prior) ·
 [2026-12-18](#2026-12-18-hand-corrected-yolo-labels-imgsz768-for-1x6-bricks-and-tta) ·
 [2026-11-21](#2026-11-21-whole-pipeline-on-our-test-photos-internet--own-model-size-prior) ·
 [2026-11-20](#2026-11-20-finding-bricks-with-yolo-seg-one-class-brick) ·
@@ -24,7 +25,7 @@ Unknown term? See [How to read this log](#how-to-read-this-log).
 
 ## Where we stand
 
-State after the entry of 2026-12-18. Please update this section when you add
+State after the entry of 2026-12-19. Please update this section when you add
 an entry.
 
 Since 2026-11-21 `main` only keeps the way the team's model is trained
@@ -99,6 +100,19 @@ bricks are found by YOLO only.
     0.56 → 0.67, 3666 0.83 → 1.00). Default `IMGSZ = 768` since 2026-12-18.
     TTA (4×/8×) in the shape CNN was tested and not adopted (0.0 pp on val
     with size prior, McNemar p = 1.0).
+16. Stage 1 class expansion (`configs/shape_stage1.yaml`, 19 → 41 classes:
+    +22 basic bricks, plates, tiles and slopes from the TU Gdańsk dataset,
+    plus aliases `6141 → 4073` and `3062 → 3062b` renders) keeps `internet/val`
+    at 93.7 % top-1 across all 41 parts (98.0 % capture top-1; 18 original
+    parts unchanged at 94.3 % vs 94.5 %; `4073` jumps 28.0 % → 92.5 %). On our
+    54 test sheet photos (3 seeds, with the 41-part LDraw-calibrated size
+    prior), `photo_top1` stays unchanged at 0.914 vs 0.907 (McNemar p = 1.0 on
+    every seed) and `top1_k` (within the 19 parts) is 0.866 vs 0.862, while
+    unrestricted per-brick `top1` drops −4.1 pp (0.862 → 0.821 [0.789, 0.877]);
+    28 of 35 false positives into new classes (across 513 crops) go to slopes
+    sharing the exact same footprint, while the 9 new basic bricks/plates cause
+    0/513 false positives. Default model since 2026-12-19: `89lln462` (best
+    Stage 1 seed on `internet/val`, 41 parts).
 
 **Open**
 
@@ -130,6 +144,13 @@ bricks are found by YOLO only.
 - [ ] Correct the remaining uncorrected val / test sheet photos in CVAT
       (`cvat_A`, 42 photos, done on 2026-12-18; `cvat_B`, 41 photos, still
       open).
+- [ ] Photograph real sheet examples of the 22 new Stage 1 parts to evaluate
+      real-sheet recall on unseen parts and replace their LDraw-estimated
+      (`n = 0`) rows in `data/reference/part_sizes.csv` (2026-12-19).
+- [x] Switch `models/shape.pt` to Stage 1 (`89lln462`, 41 classes); Stage 2
+      still open (2026-12-19).
+- [ ] Sync the offline Stage 1 runs of 2026-12-19 (`2oa5uies`, `89lln462`,
+      `taz9jv2r`) to W&B.
 - [ ] Shadows: `brick_mask` counts the shadow as brick. Fix it, then check on
       renders that nothing gets worse (`scripts/check_preprocess.py`, removed
       on 2026-11-21, in the Git history). Partly done: training images now
@@ -191,6 +212,171 @@ Code versions in the column *Code*:
 | one way | same `PREPROCESS_VERSION`: only the way of `shape_internet_own` is left (Kaggle renders, size feature, `contrast: none`, `brick_mask` training images and their settings removed; tag `v1-legacy`). The scores of `ok1tq8ks` are unchanged, bit for bit (9 sheet crops, 4 internet photos). A new run with the same seed is not bit-identical to before: the removed size-noise step drew random numbers. Cache names changed, caches are rebuilt. |
 | yolo only |  the colour-threshold finder (`find_bricks`, `--method threshold`, `--source threshold`) and the hand-checked crops (`--source crops`, `data/raw/own_crops`) are gone (tag `v1-legacy`); `eval_own.py` only evaluates the whole pipeline on the sheet photos. `export_yolo.py` drafts labels with YOLO instead of `find_bricks`. Results of `ok1tq8ks` unchanged (0.830 top-1 on test with the size prior). |
 | structure | current code: `legorec.pipeline`, `ShapeClassifier` only takes BrickCrops (`legorec.shape.classifier`), training split into `training.py` / `training_data.py`; no change in behaviour (scores of `ok1tq8ks` bit for bit the same, same cache files). |
+
+## 2026-12-19: Stage 1 class expansion (19 → 41 parts) and LDraw size prior
+
+**Question:** So far the classifier only knows the 19 parts from our own bag.
+During the final evaluation, examiners may also test standard LEGO parts that
+were not in our bag. If we expand the training set to **41 standard parts**
+(Stage 1: our 19 original parts + 22 common basic bricks, plates, tiles and
+slopes from the full TU Gdańsk dataset) using the exact same `SmallCNN`
+architecture, (a) how well does the model classify all 41 parts on real
+internet photos, (b) how much accuracy does it cost on our 54 own test sheet
+photos, and (c) how do we extend `SizePrior` cleanly to unmeasured parts so
+they are not penalised by the fallback distribution?
+
+**Setup:**
+
+- **22 new Stage 1 parts** extracted from the full TU Gdańsk dataset (`05 -
+  dataset.zip`, 6,931 photos + 54,893 renders added; zero Technic/SNOT
+  top-down look-alikes):
+  - *Basic bricks & plates (9):* `3024` plate 1×1, `2357` brick corner 2×2,
+    `2420` plate corner 2×2, `3941` round brick 2×2, `4032a` round plate 2×2,
+    `2456` brick 2×6, `3795` plate 2×6, `3031` plate 4×4, `11212` plate 3×3.
+  - *Tiles (6):* `3069b` tile 1×2, `3068b` tile 2×2 (dataset folder `3068`),
+    `2431` tile 1×4, `87079` tile 2×4, `6636` tile 1×6, `14769` round tile 2×2.
+  - *Slopes (7):* `54200` slope 30° 1×1, `85984` slope 30° 1×2, `3040b` slope
+    45° 2×1, `3039` slope 45° 2×2, `3037` slope 45° 2×4, `11477` slope curved
+    2×1, `15068` slope curved 2×2.
+- **2 dataset aliases discovered for existing parts:**
+  - `6141` (`Plate 1 x 1 Round`, 306 photos + 3,056 renders) is LDraw/LEGO's
+    alias for `4073 round plate 1x1`, which previously had zero internet images
+    and relied on 4 own sheet photos + own renders.
+  - `3062` (1,104 renders) provides the missing internet renders for `3062b
+    round brick 1x1` (its 134 photos were already present under `3062b`).
+- **Splits (`data/splits/internet.csv`, `internet_renders.csv`):** extended via
+  `load_or_create_split(..., extend=True)` (`split_by_hash`). Verified
+  programmatically that **0 pre-existing groups** changed their split. New
+  totals: 41 parts, `internet_photos` 7,316 train / 1,565 val / 1,733 test
+  (`6fbba3ce`); `internet_renders` 78,313 train / 9,836 val / 9,877 test
+  (`5c4b9daa`).
+- **Training ([`configs/shape_stage1.yaml`](../configs/shape_stage1.yaml)):**
+  exact same architecture and schedule as `shape_internet_own.yaml`
+  (`SmallCNN`, `width=32`, 1.18M params, `size=96`, `epochs=30`, `real_repeat=8`,
+  YOLO masks from `yolofa4655`, 141,673 training images/epoch), trained from
+  scratch for **3 seeds (0, 1, 2)**: `2oa5uies`, `89lln462`, `taz9jv2r`
+  (sanity check `qekvv3yq`: overfit loss `0.0130`).
+- **LDraw size prior (`SizePrior.fill_from_nominal`, `scripts/size_check.py --ldraw`):**
+  On the 19 empirically measured parts in `data/reference/part_sizes.csv`
+  (`n > 0`), we fit a shared 2-parameter physical model mapping LDraw nominal
+  bounding boxes `(long, short, height)` (`1 LDU = 0.4 mm`) to warped sheet
+  measurements:
+
+  `measured_mm = 0.9875 × nominal_mm + 0.3719 × height_mm`
+
+  The `0.37 × height` term captures perspective magnification and side-wall
+  projection cleanly across both plates (`h = 4.8 mm`) and bricks
+  (`h = 11.2 mm`). Leave-one-part-out CV log-RMSE is `0.050` (long) and `0.104`
+  (short). The 22 unmeasured parts are added with `n = 0` and conservative
+  predictive spreads combining mean empirical spread and LOOCV RMSE in
+  quadrature (`sd_long = 0.081`, `sd_short = 0.143`); all 19 measured rows
+  remain bit-for-bit unchanged.
+
+**Result 1: Internet validation (41 parts) and render test set (3 seeds):**
+
+| Run | Seed | Config | Code | `internet/val` (41 parts, 1,565 imgs / 409 cap) Top-1 | Top-3 | Capture Top-1 | Macro-F1 | `internet_renders/test` (9,877) Top-1 | `own_renders/test` (600) Top-1 |
+|---|---:|---|---|---:|---:|---:|---:|---:|---:|
+| `2oa5uies` | 0 | `shape_stage1` | structure | 93.7 % | 97.6 % | 98.3 % | 0.934 | 90.8 % | 99.5 % |
+| `89lln462` | 1 | `shape_stage1` | structure | **94.1 %** | **97.9 %** | 98.0 % | **0.940** | **91.2 %** | 99.5 % |
+| `taz9jv2r` | 2 | `shape_stage1` | structure | 93.4 % | 97.8 % | 97.8 % | 0.928 | 91.0 % | 99.3 % |
+| **Mean** | 0–2 | `shape_stage1` | | **93.7 %** | **97.8 %** | **98.0 %** | **0.934** | **91.0 %** | **99.4 %** |
+
+Breakdown of `internet/val` Top-1 (3-seed mean, unrestricted over all classes):
+
+| Part group (`internet/val`) | Images | 19-part `internet+own` (3 seeds) | 41-part `stage1-41` (3 seeds) | Diff |
+|---|---:|---:|---:|---:|
+| 18 original internet parts | 502 | 94.5 % `[94.2, 94.8]` | 94.3 % `[93.8, 94.8]` | −0.2 pp |
+| `4073` round plate 1×1 (`6141` alias) | 31 | 28.0 % `[25.8, 32.3]` | **92.5 %** `[90.3, 93.5]` | **+64.5 pp** |
+| All 19 shared parts (`eval_internet.py`) | 533 | 90.6 % `[90.2, 91.2]` | **94.2 %** `[93.8, 94.7]` | **+3.6 pp** |
+| 22 new Stage 1 parts (all) | 1,032 | — | **93.4 %** `[93.1, 93.7]` | — |
+| ↳ 9 new basic bricks & plates | — | — | 94.0 % | — |
+| ↳ 6 new tiles | — | — | 94.0 % | — |
+| ↳ 7 new slopes | — | — | 92.6 % | — |
+
+On `internet/val`, doubling the class count costs essentially nothing on the 18
+original parts (−0.2 pp) while lifting `4073` by +64.5 pp (McNemar on 19 shared
+parts vs `ok1tq8ks`: `0/6` captures `p = 0.031` for seeds 0 and 2, `1/6`
+`p = 0.125` for seed 1). The weakest individual new part on `internet/val` is
+`3024` plate 1×1 (66.7 %, only 9 val photos / 60 total photos, confused with
+`3005` brick 1×1 without size information); the most frequent `internet/val`
+confusions are scale-only pairs (`3069b ↔ 87079`, `2431 ↔ 3069b`, `2456 ↔ 3009`)
+that the sheet size prior separates cleanly, plus `11477 ↔ 3069b`.
+
+**Result 2: Whole pipeline on our own 54 test sheet photos (171 crops, 19 original parts):**
+
+Evaluated with `scripts/eval_own.py` using the `imgsz=768` YOLO model and the
+41-row LDraw-calibrated `data/reference/part_sizes.csv`:
+
+| Variant (3 seeds each) | Size prior | Top-1 (crops) | Top-3 | `top1_k` (19 parts) | `photo_top1` (54 photos) | Macro-F1\* |
+|---|---|---:|---:|---:|---:|---:|
+| `internet+own` (19 parts) | off | 0.674 `[0.655, 0.690]` | 0.906 | 0.674 | 0.759 `[0.704, 0.815]` | 0.685 |
+| `stage1-41` (41 parts) | off | 0.606 `[0.567, 0.649]` | 0.885 | **0.680** `[0.643, 0.713]` | **0.765** `[0.722, 0.833]` | 0.422 |
+| `internet+own` (19 parts) | **on** | **0.862** `[0.854, 0.865]` | 0.969 | 0.862 | 0.907 `[0.889, 0.926]` | 0.862 |
+| `stage1-41` (41 parts) | **on** | 0.821 `[0.789, 0.877]` | 0.946 | **0.866** `[0.848, 0.895]` | **0.914** `[0.889, 0.926]` | 0.627 |
+
+Per-seed Stage 1 numbers with size prior:
+- `2oa5uies` (seed 0): `top1 = 0.789`, `top1_k = 0.848`, `photo_top1 = 0.889` (McNemar vs `ok1tq8ks`: `2/2`, `p = 1.000`)
+- `89lln462` (seed 1): **`top1 = 0.877`**, `top1_k = 0.895`, `photo_top1 = 0.926` (McNemar vs `64ufe2rs`: `0/0`, `p = 1.000`)
+- `taz9jv2r` (seed 2): `top1 = 0.795`, `top1_k = 0.854`, `photo_top1 = 0.926` (McNemar vs `8837hoe4`: `0/1`, `p = 1.000`)
+
+\*Note on `macro_f1`: `metrics.macro_f1` averages over `union(y_true, y_pred)`.
+Because the 22 new parts never appear in `y_true` on our old test photos, every
+new part predicted even once adds a `0.0` F1 class to the denominator,
+mechanically pulling `macro_f1` from ~0.86 down to `0.627`. The honest
+comparison on the 19 parts is `top1` (`0.862 → 0.821`), `top1_k` (`0.862 →
+0.866`), and `photo_top1` (`0.907 → 0.914`).
+
+**Result 3: Error diagnosis & size-prior ablation on our 54 test photos:**
+
+Summing all errors across the 3 Stage 1 seeds with the 41-row size prior
+(92 errors out of 513 crops; compare 71/513 for the 19-part baseline):
+
+- **Errors within the 19 original parts:** 57/513 (actually *fewer* than the
+  19-part baseline's 71/513; `top1_k` rises 0.862 → 0.866).
+- **False positives into the 9 new basic bricks & plates:** **0 / 513** across
+  all 3 seeds.
+- **False positives into the 6 new tiles:** **7 / 513** (1.4 %).
+- **False positives into the 7 new slopes:** **28 / 513** (5.5 %) — 80 % of all
+  new-class errors! Almost all are standard bricks predicted as slopes of the
+  *exact same footprint and height*: `3004 → 3040b` (8), `3001 → 3037` (4),
+  `3003 → 3039` (4), `3005 → 54200` (3), `3022 → 11477` (3). From straight
+  above, a 45° slope shares both footprint and height with the matching brick; on
+  low-contrast crops where studs are faint, the CNN occasionally guesses the
+  slope.
+
+*Size-prior ablation (41-row LDraw prior vs. 19-row measured-only prior with
+fallback for the 22 new parts):*
+
+| Size prior table | `stage1-41` Top-1 (3 seeds) | `photo_top1` | False positives into new classes (per seed, sum) |
+|---|---:|---:|---|
+| 19 measured rows (`everything` fallback for new) | 0.850 `[0.825, 0.883]` | 0.938 | 9, 6, 6 (sum 21) |
+| **41 rows (19 measured + 22 LDraw `n = 0`)** | 0.821 `[0.789, 0.877]` | 0.914 | 14, 6, 15 (sum 35) |
+
+The 19-row table scores +2.9 pp higher on our old test photos *only* because
+the `everything` fallback artificially suppresses all 22 new classes, which
+happen to have zero ground-truth bricks in our old test set. That bias would
+hurt real new parts during evaluation. We therefore keep the calibrated 41-row
+table in `data/reference/part_sizes.csv` as the fair, unpenalised prior for
+all 41 classes.
+
+**Conclusion:**
+
+- Expanding from 19 to 41 standard LEGO parts works cleanly with the existing
+  `SmallCNN (width=32)` architecture: 93.7 % top-1 / 98.0 % capture top-1 on
+  `internet/val`, no degradation on `photo_top1` (0.914 vs 0.907, McNemar
+  `p = 1.0` on all 3 seeds), no degradation on `top1_k` (0.866 vs 0.862), and
+  zero false positives from the 9 new basic bricks/plates.
+- The real cost of adding 22 unseen parts is −4.1 pp unrestricted per-brick
+  top-1 on our 19-part test set (`0.862 → 0.821`, with wider seed variance
+  `[0.789, 0.877]`), overwhelmingly driven by same-footprint slopes
+  (28 of 35 new-class errors).
+- Seed 1 (`89lln462`) is the best Stage 1 checkpoint by our valid selection
+  criterion (`internet/val` macro-F1 `0.940`, top-1 `94.1 %`) and also reaches
+  `0.877` top-1 / `0.926` `photo_top1` on our test photos, though the honest
+  expected performance of the variant is the 3-seed mean (`0.821`). It is now
+  the default model (`models/shape.pt`). Next concrete gap: real sheet photos
+  of Stage 1 parts so we can measure recall on the new parts directly instead
+  of only on `internet/val`.
 
 ## 2026-12-18: Hand-corrected YOLO labels, imgsz=768 for 1×6 bricks, and TTA
 

@@ -35,7 +35,7 @@ Photo → Find bricks → Shape (CNN) + Colour → Inventory → "What can I bui
 |---|---|---|---|
 | Capture | We photograph the bricks | Bricks on a printed capture sheet (template v2) with 4 ArUco markers, so every photo can be warped flat to the same scale (8 px/mm) | **in use**: 246 sheet photos of 19 parts |
 | Find bricks | Each brick is found and cut out | A YOLO-seg model with one class "brick", trained by us from scratch (the old colour threshold is in the Git tag `v1-legacy`) | **in use** on separated bricks; touching bricks and piles still open |
-| Shape | Each cut-out gets a part number, e.g. 3001 = brick 2×4 | CNN on greyscale cut-outs, trained on internet photos and renders plus our own renders; the size of the brick in mm (known from the sheet) weighs the answer | **in use**: 84 % of the bricks on our test photos right, see [Where we are](#where-we-are) |
+| Shape | Each cut-out gets a part number, e.g. 3001 = brick 2×4 | CNN on greyscale cut-outs, trained on internet photos and renders plus our own renders (41 standard parts); the size of the brick in mm (known from the sheet) weighs the answer | **in use**: 41 parts (93.7 % internet val, 82.1 % mean / 91.4 % per photo on our 19-part test set), see [Where we are](#where-we-are) |
 | Colour | Each brick gets a LEGO colour | White balance with the grey card, then the nearest measured LEGO colour (CIEDE2000) | **in use**: `legorec.colour` + initial 8 measured colours in `data/reference/lego_colours.csv` (more colours & separate-session eval still open) |
 | Inventory | Everything is counted | Part, colour, count + confidence | planned |
 | Sets | We compare the inventory with official sets | Coverage and missing parts per set, using Rebrickable part lists | planned |
@@ -56,13 +56,17 @@ photos without the size prior (84 % with it), see the
 
 ## Where we are
 
-From the [experiment log](docs/experiments.md) (last entry: 2026-11-21):
+From the [experiment log](docs/experiments.md) (last entry: 2026-12-19):
 
 - **Whole pipeline on our own photos:** on sheet photos that no model has
-  seen (54 photos, 171 bricks of 19 parts), YOLO finds the bricks and the
-  shape model names 84 % of them correctly (92 % per photo; mean of 3
-  training runs of `shape_internet_own`, with the size prior). Default model:
-  `ok1tq8ks`, the best of the three on val.
+  seen (54 photos, 171 bricks of 19 parts), the `imgsz=768` YOLO-seg model
+  finds every brick and the 41-part Stage 1 shape model (`shape_stage1`,
+  3 seeds, with LDraw-calibrated size prior) reaches **82.1 %** top-1 per brick
+  (`86.6 %` within the 19 parts) and **91.4 %** per photo (vs. 86.2 % / 90.7 %
+  for the 19-part `shape_internet_own` baseline), while recognising 22
+  additional standard bricks, plates, tiles and slopes at **93.7 %** top-1
+  (98.0 % per capture) on `internet/val`. Default model: `89lln462` (best of
+  the three Stage 1 seeds on `internet/val`).
 - **The sheet gives the size:** every brick is measured in mm (long and short
   side). Weighing the CNN's answer with that size lifts our photos from about
   56 % to 82–84 %, without any training.
@@ -184,15 +188,16 @@ images:
 
 | Source (`train_on`) | Folder | Parts |
 |---|---|---|
-| `internet_photos` | `data/raw/internet/photos/` | 18 |
-| `internet_renders` | `data/raw/internet/renders/` | 17 |
+| `internet_photos` | `data/raw/internet/photos/` | 41 |
+| `internet_renders` | `data/raw/internet/renders/` | 41 |
 | `own_renders` | `data/raw/own_renders/` (`scripts/render_ldraw.py`) | 3 so far |
 | `own_photos` | bricks on our sheet photos, only the parts in `own_photo_parts` | e.g. 4073 |
 
-The team's model uses **`configs/shape_internet_own.yaml`**: internet photos
-and renders, our renders, and our photos of 4073 (19 parts). Its training
-images are cut out by the YOLO brick finder, the same way as the sheet photos
-later (where YOLO finds nothing, by `brick_mask`).
+The team's current default model uses **`configs/shape_stage1.yaml`** (41
+standard parts: our 19 original parts + 22 common bricks, plates, tiles and
+slopes; `configs/shape_internet_own.yaml` keeps the 19-part baseline config).
+Its training images are cut out by the YOLO brick finder, the same way as the
+sheet photos later (where YOLO finds nothing, by `brick_mask`).
 
 **What one training run does** (`scripts/train_shape.py`):
 
@@ -231,21 +236,21 @@ $env:WANDB_ENTITY="lego-fhdo"   # cmd: set WANDB_ENTITY=lego-fhdo   macOS/Linux:
 If that does not work, something is broken, and a long run would be wasted.
 
 ```powershell
-python scripts/train_shape.py --config configs/shape_internet_own.yaml --sanity
+python scripts/train_shape.py --config configs/shape_stage1.yaml --sanity
 # last line: "[sanity] loss on that batch after training 0.0... (should be ~0)"
 ```
 
 **Real runs:**
 
 ```powershell
-python scripts/train_shape.py --config configs/shape_internet_own.yaml           # the team's model
-python scripts/train_shape.py --config configs/shape_internet_own.yaml --seed 1  # the same, seed 1
+python scripts/train_shape.py --config configs/shape_stage1.yaml           # the team's 41-part model
+python scripts/train_shape.py --config configs/shape_stage1.yaml --seed 1  # the same, seed 1
 ```
 
-One run of `shape_internet_own` takes about 9 minutes on an RTX 4080 (30
-epochs of ~60,000 images). New renders in `data/raw/own_renders/` or new
-sheet photos are added to their split files automatically; commit those files
-afterwards.
+One run of `shape_stage1` takes about 20 minutes on an RTX 4080 (30 epochs of
+~142,000 images; once the YOLO preprocessing cache is built). New renders in
+`data/raw/own_renders/` or new sheet photos are added to their split files
+automatically; commit those files afterwards.
 
 | Option | Meaning |
 |---|---|
@@ -337,11 +342,12 @@ once and copy it to `models/shape.pt`:
 
 ```powershell
 python -c "import wandb; wandb.Api().artifact('lego-fhdo/lego-recognition/shape-cnn:default').download('models')"
-copy models\shape_ok1tq8ks.pt models\shape.pt   # macOS/Linux: cp models/shape_ok1tq8ks.pt models/shape.pt
+copy models\shape_89lln462.pt models\shape.pt   # macOS/Linux: cp models/shape_89lln462.pt models/shape.pt
 ```
 
-The downloaded file is called `shape_<run id>.pt`; `ok1tq8ks` is the run of the
-current default (`shape_internet_own`, chosen on 2026-11-21).
+The downloaded file is called `shape_<run id>.pt`; `89lln462` is the run of the
+current default (`shape_stage1`, 41 parts, chosen on 2026-12-19; previous
+19-part default: `ok1tq8ks`).
 
 ## Colour
 
