@@ -170,3 +170,27 @@ def test_pipeline_names_every_brick_it_finds(tmp_path, monkeypatch):
 
     assert len(found) == 3 and found[0].crop is crops[0]
     assert (found[0].part, found[0].confidence) == classifier.predict(crops)[0]
+
+
+def test_predict_multiview_fuses_scores_and_keeps_top_size_prior(tmp_path):
+    from test_shape_model import _rectangle_crop
+
+    from legorec.shape.size_prior import SizePrior
+
+    model = SmallCNN(2, width=8)
+    torch.nn.init.zeros_(model.fc.weight)
+    torch.nn.init.zeros_(model.fc.bias)
+    path = tmp_path / "shape.pt"
+    save_checkpoint(
+        path, model, ["3003", "3004"], {}, {"size": 96, "width": 8, "dropout": 0.3}, "t"
+    )
+    prior = SizePrior.fit({"3004": [(20.0, 10.0)] * 3, "3003": [(20.0, 18.0)] * 3})
+    classifier = ShapeClassifier(path, size_prior=prior)
+
+    # Top crop is 1x2 (3004); side crop is oversized (would look like 3003 if prior used it)
+    top_crops = [_rectangle_crop(20, 10)]
+    side_crops = [_rectangle_crop(20, 18)]
+    assert classifier.predict_multiview(top_crops, side_crops)[0][0] == "3004"
+
+    with pytest.raises(ValueError, match="side crop"):
+        classifier.predict_multiview(top_crops, [])

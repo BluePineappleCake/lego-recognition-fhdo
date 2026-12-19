@@ -54,3 +54,28 @@ def test_brick_area_shows_the_bricks_at_their_place_in_mm():
 
 def test_no_markers_gives_none():
     assert brick_area(np.full((300, 300, 3), 255, np.uint8)) is None
+
+
+def test_three_markers_still_warp_bricks_accurately():
+    """Covering one marker (e.g. clipped at edge or blurry in an angled shot)
+    falls back to the 12 corners of the remaining 3 markers."""
+    photo = _fake_sheet()
+    # Erase marker 1 (top-right)
+    mx, my = MARKERS_MM[1]
+    cx, cy = (mx + OFFSET) * SCALE, (my + OFFSET) * SCALE
+    half = 20 * SCALE
+    photo[cy - half : cy + half, cx - half : cx + half] = 255
+
+    px_per_mm = 4
+    area = brick_area(photo, px_per_mm=px_per_mm)
+    assert area is not None
+    red, blue = (40, 40, 200), (160, 90, 30)
+    assert np.allclose(area[30 * px_per_mm, 40 * px_per_mm].astype(int), red, atol=30)
+    assert np.allclose(area[93 * px_per_mm, 43 * px_per_mm].astype(int), red, atol=30)
+    assert np.allclose(area[10 * px_per_mm, 10 * px_per_mm].astype(int), blue, atol=30)
+
+    # Erase a second marker (only 2 left -> refused)
+    mx2, my2 = MARKERS_MM[2]
+    cx2, cy2 = (mx2 + OFFSET) * SCALE, (my2 + OFFSET) * SCALE
+    photo[cy2 - half : cy2 + half, cx2 - half : cx2 + half] = 255
+    assert brick_area(photo, px_per_mm=px_per_mm) is None

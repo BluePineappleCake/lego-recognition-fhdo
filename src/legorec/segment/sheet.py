@@ -14,6 +14,7 @@ import numpy as np
 PX_PER_MM = 8
 # centres of the markers on the printed sheet in mm, relative to marker 0
 MARKERS_MM = {0: (0, 0), 1: (247, 0), 2: (247, 160), 3: (0, 160)}
+MARKER_SIZE_MM = 30  # printed side length of each ArUco marker (template v2)
 # brick area relative to marker 0 in mm: x from, x to, y from, y to
 AREA_MM = (25, 160, 15, 170)
 
@@ -26,7 +27,7 @@ _DETECTOR = cv2.aruco.ArucoDetector(
 def brick_area(photo, px_per_mm=PX_PER_MM):
     """Return the brick area of a BGR photo, warped flat, or None.
 
-    None means fewer than 4 markers were found. Raises ValueError if `photo`
+    None means fewer than 3 markers were found. Raises ValueError if `photo`
     is None: cv2.imread returns None for a file it cannot read (a broken file;
     on Windows also a path with umlauts). Without this check OpenCV stops with
     an assertion that does not say what is wrong.
@@ -35,8 +36,11 @@ def brick_area(photo, px_per_mm=PX_PER_MM):
 
 
 def sheet_homography(photo, px_per_mm=PX_PER_MM):
-    """Find the 4 ArUco markers and return the homography to sheet pixels, or None.
+    """Find the ArUco markers and return the homography to sheet pixels, or None.
 
+    Uses the 4 marker centres when all 4 markers are visible; if exactly 3
+    markers are visible (e.g. one clipped at the frame edge or blurred in an
+    angled view), falls back to the 12 detected marker corners (3 x 4).
     Raises ValueError if `photo` is None (cv2.imread could not read the file).
     """
     if photo is None:
@@ -44,16 +48,30 @@ def sheet_homography(photo, px_per_mm=PX_PER_MM):
     corners, ids, _ = _DETECTOR.detectMarkers(photo)
     if ids is None:
         return None
-    found = {
-        int(i): c[0].mean(axis=0)
-        for c, i in zip(corners, ids.flatten())
-        if int(i) in MARKERS_MM
+    detected = {
+        int(i): c[0] for c, i in zip(corners, ids.flatten()) if int(i) in MARKERS_MM
     }
-    if len(found) < 4:
+    if len(detected) == 4:
+        seen = np.array(
+            [detected[i].mean(axis=0) for i in sorted(detected)], np.float64
+        )
+        wanted = (
+            np.array([MARKERS_MM[i] for i in sorted(detected)], np.float64) * px_per_mm
+        )
+        H, _ = cv2.findHomography(seen, wanted)
+        return H
+    if len(detected) < 3:
         return None
-    seen = np.array([found[i] for i in sorted(found)], np.float64)
-    wanted = np.array([MARKERS_MM[i] for i in sorted(found)], np.float64) * px_per_mm
-    H, _ = cv2.findHomography(seen, wanted)
+
+    half = MARKER_SIZE_MM / 2
+    offsets = ((-half, -half), (half, -half), (half, half), (-half, half))
+    seen, wanted = [], []
+    for i in sorted(detected):
+        cx, cy = MARKERS_MM[i]
+        for pt, (dx, dy) in zip(detected[i], offsets):
+            seen.append(pt)
+            wanted.append([(cx + dx) * px_per_mm, (cy + dy) * px_per_mm])
+    H, _ = cv2.findHomography(np.array(seen, np.float64), np.array(wanted, np.float64))
     return H
 
 

@@ -286,6 +286,7 @@ number with the shape model.
 
 ```powershell
 python scripts/find_bricks.py data/raw/own_photos/MIXED*/IMG_8844.jpg
+python scripts/find_bricks.py top.jpg --side angled.jpg      # top-down + ~35-45° view
 python scripts/find_bricks.py photo.jpg --no-shape           # only find the bricks
 ```
 
