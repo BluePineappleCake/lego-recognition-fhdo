@@ -1,0 +1,15 @@
+# Stage 1 expansion: 41 standard LEGO parts (19 original + 22 basic bricks,
+# plates, tiles, slopes from the TU Gdansk dataset; aliases 6141 -> 4073 and
+# 3062 renders -> 3062b).
+#
+# Same architecture and training schedule as shape_internet_own.yaml so the
+# effect of expanding from 19 to 41 classes is measured cleanly with no other
+# confounders.
+size: 96
+width: 32
+train_on: [internet_photos, internet_renders, own_renders, own_photos]
+own_photo_parts: ["4073"]
+select_on: internet_photos
+real_repeat: 8
+epochs: 30
+tags: [stage1-41, contrast, yolo-mask]
