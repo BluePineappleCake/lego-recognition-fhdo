@@ -106,10 +106,44 @@ class ShapeClassifier:
     def scores(self, crops: list[BrickCrop]) -> np.ndarray:
         """Raw scores (N crops x parts), with the size prior if there is one.
         For evaluations that need every score; softmax gives probabilities."""
-        scores = self._model_scores([preprocess_crop(c, self.size) for c in crops])
+        scores = self.scores_raw(crops)
         if self.size_prior is not None and crops:
             scores = scores + self.size_prior.log_likelihood(crops, self.parts)
         return scores
+
+    def scores_raw(self, crops: list[BrickCrop]) -> np.ndarray:
+        """Raw CNN scores (N crops x parts), without the size prior."""
+        return self._model_scores([preprocess_crop(c, self.size) for c in crops])
+
+    def predict_multiview(
+        self,
+        crops: list[BrickCrop],
+        side_crops: list[BrickCrop],
+        side_weight: float = 0.5,
+    ) -> list[tuple[str, float]]:
+        """Combine top-down crops with matched angled-view crops of the same bricks.
+
+        Fuses raw CNN logits as `(1 - side_weight) * top + side_weight * side`
+        and applies the size prior only to the top-down `crops` (whose scale in
+        mm is not distorted by side walls).
+        """
+        if len(crops) != len(side_crops):
+            raise ValueError(
+                f"need one side crop per brick ({len(crops)} != {len(side_crops)})"
+            )
+        if not crops:
+            return []
+        fused = (1.0 - side_weight) * self.scores_raw(
+            crops
+        ) + side_weight * self.scores_raw(side_crops)
+        if self.size_prior is not None:
+            fused = fused + self.size_prior.log_likelihood(crops, self.parts)
+        probs = torch.from_numpy(fused).softmax(dim=1)
+        top_probs, top_indices = probs.max(dim=1)
+        return [
+            (self.parts[int(i)], float(p))
+            for i, p in zip(top_indices.tolist(), top_probs.tolist())
+        ]
 
     @torch.no_grad()
     def _model_scores(self, arrays, batch_size=256) -> np.ndarray:

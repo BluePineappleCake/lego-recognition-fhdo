@@ -26,6 +26,7 @@ import numpy as np
 
 from legorec.colour import ColourMatch, name_colours, sheet_gains
 from legorec.segment import bricks_on_sheet
+from legorec.segment.bricks import side_brick_crops
 from legorec.types import BrickCrop
 
 
@@ -43,7 +44,11 @@ _default_classifier = None  # loaded on the first call without a classifier
 
 
 def find_and_name(
-    photo: np.ndarray, classifier=None, brick_model=None, palette=None
+    photo: np.ndarray,
+    classifier=None,
+    brick_model=None,
+    palette=None,
+    side_photo: np.ndarray | None = None,
 ) -> list[FoundBrick]:
     """Sheet photo (BGR, as cv2.imread gives it) -> one FoundBrick per brick.
 
@@ -53,14 +58,22 @@ def find_and_name(
     palette: a legorec.colour.Palette; with it every brick also gets a
         colour (step 4). The grey card position must be set
         (legorec.colour.white_balance.GREY_CARD_MM).
+    side_photo: optional second angled photo (~35-45 deg) of the same
+        stationary bricks on the sheet. When given, each brick is matched via
+        the sheet homography and both views are fused in the shape CNN while
+        keeping the size prior from the top-down `photo`.
 
-    Raises ValueError if the 4 markers are not found or the photo is None
+    Raises ValueError if fewer than 3 markers are found or a photo is None
     (cv2.imread could not read the file).
     """
     if classifier is None:
         classifier = _team_classifier()
     crops = bricks_on_sheet(photo, brick_model)  # steps 1 and 2
-    parts = classifier.predict(crops)  # step 3
+    if side_photo is not None:
+        side_crops = side_brick_crops(side_photo, crops, brick_model)
+        parts = classifier.predict_multiview(crops, side_crops)  # step 3 (2 views)
+    else:
+        parts = classifier.predict(crops)  # step 3
     if palette is None:
         colours = [None] * len(crops)
     else:

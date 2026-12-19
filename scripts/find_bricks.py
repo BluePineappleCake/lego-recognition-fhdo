@@ -2,6 +2,7 @@
 
     python scripts/find_bricks.py data/raw/own_photos/MIXED*/IMG_8844.jpg
     python scripts/find_bricks.py photo1.jpg photo2.jpg
+    python scripts/find_bricks.py top.jpg --side angled.jpg
     python scripts/find_bricks.py photo.jpg --shape-model models/shape_rydhagpu.pt
     python scripts/find_bricks.py photo.jpg --palette data/reference/lego_colours.csv
     python scripts/find_bricks.py photo.jpg --no-shape          # only find bricks (+ colour)
@@ -60,17 +61,21 @@ def format_label(part: str | None, part_conf: float | None, colour) -> str:
     return " ".join(bits)
 
 
-def run_on_photo(photo: np.ndarray, classifier, brick_model, palette):
+def run_on_photo(photo: np.ndarray, classifier, brick_model, palette, side_photo=None):
     """Run the selected steps on one photo; fall back without colour if the grey
     card is missing or unusable."""
     if classifier is not None:
         try:
-            found = find_and_name(photo, classifier, brick_model, palette=palette)
+            found = find_and_name(
+                photo, classifier, brick_model, palette=palette, side_photo=side_photo
+            )
         except ValueError as error:
             if palette is None or "grey card" not in str(error):
                 raise
             print(f"[warn] {error} -> running without colour")
-            found = find_and_name(photo, classifier, brick_model, palette=None)
+            found = find_and_name(
+                photo, classifier, brick_model, palette=None, side_photo=side_photo
+            )
         crops = [brick.crop for brick in found]
         labels = [format_label(b.part, b.confidence, b.colour) for b in found]
         return crops, labels
@@ -91,6 +96,11 @@ def run_on_photo(photo: np.ndarray, classifier, brick_model, palette):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("photos", nargs="+")
+    parser.add_argument(
+        "--side",
+        default=None,
+        help="optional angled photo of the same bricks (requires a single top photo)",
+    )
     parser.add_argument("--brick-model", default=None, help="YOLO model (.pt)")
     parser.add_argument("--shape-model", default=None, help="shape CNN (.pt)")
     parser.add_argument("--palette", default=None, help="measured palette CSV")
@@ -119,6 +129,14 @@ def main():
         else:
             print("[colour] off (no data/reference/lego_colours.csv yet)")
 
+    side_photo = None
+    if args.side:
+        if len(args.photos) != 1:
+            raise SystemExit("--side requires exactly one top-down photo")
+        side_photo = cv2.imread(args.side)
+        if side_photo is None:
+            raise SystemExit(f"--side: not an image ({args.side})")
+
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
@@ -128,7 +146,9 @@ def main():
             print(f"[skip] {path}: not an image")
             continue
         try:
-            crops, labels = run_on_photo(photo, classifier, args.brick_model, palette)
+            crops, labels = run_on_photo(
+                photo, classifier, args.brick_model, palette, side_photo=side_photo
+            )
         except ValueError as error:  # markers not found
             print(f"[skip] {path}: {error}")
             continue

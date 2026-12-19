@@ -10,6 +10,7 @@ Unknown term? See [How to read this log](#how-to-read-this-log).
 
 **Contents:** [Where we stand](#where-we-stand) ·
 [How to read this log](#how-to-read-this-log) ·
+[2026-12-19 (2)](#2026-12-19-2-all-162-hand-corrected-yolo-train-labels-3-marker-homography-and-2-view-fusion) ·
 [2026-12-19](#2026-12-19-stage-1-class-expansion-19--41-parts-and-ldraw-size-prior) ·
 [2026-12-18](#2026-12-18-hand-corrected-yolo-labels-imgsz768-for-1x6-bricks-and-tta) ·
 [2026-11-21](#2026-11-21-whole-pipeline-on-our-test-photos-internet--own-model-size-prior) ·
@@ -113,6 +114,23 @@ bricks are found by YOLO only.
     sharing the exact same footprint, while the 9 new basic bricks/plates cause
     0/513 false positives. Default model since 2026-12-19: `89lln462` (best
     Stage 1 seed on `internet/val`, 41 parts).
+17. Hand-correcting all 136 remaining YOLO `train` photos in CVAT (162/162
+    shadow-free train labels, median −12.9 % extra shadow removed beyond
+    automatic chroma trimming) and retraining `yolo26n-seg` from scratch
+    (`clean162_base`, 150 epochs, `imgsz=768`, `cos_lr=True`, `flipud=0.5`,
+    validated strictly on the 14 hand-corrected val photos) lifts unseen
+    `cvat_A` test Mask mAP50-95 from **0.634 → 0.837 (+20.3 pp)**, Median IoU
+    from **0.830 → 0.925**, and Recall@0.90 from **28 % → 73 %** with **0
+    false positives**. On live desk-lamp photos under new lighting, physical
+    mm measurements match true LEGO CAD sizes and recognition improves from
+    1/4 to 3–4/4. On the 54 old single-view test photos, pairing this cleaner
+    YOLO with the *unretrained* CNN drops per-brick top-1 (0.821 → 0.651 on
+    41 parts; 0.862 → 0.741 on 19 parts) for two diagnosed reasons: −5.8 pp
+    train/test mask mismatch (CNN trained on old shadow-filled YOLO crops)
+    and removal of the old `SizePrior` shadow-width shortcut that previously
+    separated bricks from same-footprint plates only inside the same lighting
+    session. Added 3-marker corner homography fallback (`sheet.py`) and
+    optional 2-view fusion (`find_and_name(..., side_photo=...)`, `--side`).
 
 **Open**
 
@@ -141,6 +159,9 @@ bricks are found by YOLO only.
 - [ ] A new photo session as a frozen test (2026-11-21).
 - [ ] YOLO vs `find_bricks` on photos with touching bricks and piles
       (2026-11-20). `find_bricks` is in the Git tag `v1-legacy`.
+- [ ] Retrain the 41-part Stage 1 shape CNN on crops cut by the new
+      shadow-free `clean162_base` YOLO to close the −5.8 pp mask-mismatch gap
+      (2026-12-19).
 - [ ] Correct the remaining uncorrected val / test sheet photos in CVAT
       (`cvat_A`, 42 photos, done on 2026-12-18; `cvat_B`, 41 photos, still
       open).
@@ -212,6 +233,107 @@ Code versions in the column *Code*:
 | one way | same `PREPROCESS_VERSION`: only the way of `shape_internet_own` is left (Kaggle renders, size feature, `contrast: none`, `brick_mask` training images and their settings removed; tag `v1-legacy`). The scores of `ok1tq8ks` are unchanged, bit for bit (9 sheet crops, 4 internet photos). A new run with the same seed is not bit-identical to before: the removed size-noise step drew random numbers. Cache names changed, caches are rebuilt. |
 | yolo only |  the colour-threshold finder (`find_bricks`, `--method threshold`, `--source threshold`) and the hand-checked crops (`--source crops`, `data/raw/own_crops`) are gone (tag `v1-legacy`); `eval_own.py` only evaluates the whole pipeline on the sheet photos. `export_yolo.py` drafts labels with YOLO instead of `find_bricks`. Results of `ok1tq8ks` unchanged (0.830 top-1 on test with the size prior). |
 | structure | current code: `legorec.pipeline`, `ShapeClassifier` only takes BrickCrops (`legorec.shape.classifier`), training split into `training.py` / `training_data.py`; no change in behaviour (scores of `ok1tq8ks` bit for bit the same, same cache files). |
+
+## 2026-12-19 (2): All 162 hand-corrected YOLO train labels, 3-marker homography, and 2-view fusion
+
+**Question:** Live desk-lamp photos (`IMG_4106`–`IMG_4109`) showed that our
+previous `imgsz=768` YOLO model still painted harsh cast shadows into brick
+masks (inflating a 1×2 plate `3023` to `19.2 × 13.2 mm` and a 1×1 round plate
+`4073` to `15.3 × 9.4 mm`), breaking both `SizePrior` and angled-view CNN
+crops under new lighting. How much does hand-correcting all 136 remaining
+`train` photos (giving **162/162 shadow-free hand-corrected train labels**)
+improve YOLO segmentation on unseen test data, how does it interact with the
+existing shape CNN, and can a second angled photo (`--side`) recover brick
+height?
+
+**Setup:**
+
+- **Labels (`data/labels/sheets/`):** Pre-cleaned all 136 uncorrected train
+  drafts with a scale-invariant normalized-RGB shadow trimmer (boosting val
+  median IoU `0.856 → 0.894`), then hand-refined all 136 photos in CVAT
+  (460 bricks; 123/136 further tightened by median −12.9 % area; 1 stray nested
+  stud polygon on `3004_IMG_3434` removed during audit). Combined with the 26
+  previously corrected train photos, **162/162 train photos (100 %)** are now
+  shadow-free hand ground truth.
+- **YOLO-seg training (from scratch, `yolo26n-seg.yaml`, `pretrained=False`):**
+  Trained two candidates on the 162 clean train photos and selected strictly on
+  the **14 hand-corrected `val` photos** (40 bricks, excluding the 14
+  uncorrected `cvat_B` draft val photos so early stopping never pulls back
+  toward shadows):
+  - `clean162_base`: `epochs=150`, `imgsz=768`, `batch=16`, `flipud=0.5`,
+    `fliplr=0.5`, `cos_lr=True`, `close_mosaic=20`, `seed=0`.
+  - `clean162_aug`: same + `copy_paste=0.3`, `hsv_v=0.6`, `hsv_h=0.02`,
+    `erasing=0.2`.
+- **Pipeline upgrades:**
+  - `legorec.segment.sheet.sheet_homography()`: keeps exact 4-marker centre
+    homography when all 4 markers are visible; falls back to the 12 corners
+    (`3 × 4`, `MARKER_SIZE_MM = 30`) when exactly 3 markers are detected
+    (verified accurate to ~0.15 mm on `IMG_4108`).
+  - `legorec.segment.bricks.side_brick_crops()`,
+    `ShapeClassifier.predict_multiview()`, `find_and_name(..., side_photo=...)`,
+    and `scripts/find_bricks.py --side`: projects each top-down brick into the
+    raw (unwarped) angled photo via `inv(H_side)`, fuses raw CNN logits 50/50,
+    and applies `SizePrior` only to the top-down view.
+
+**Result 1: Unseen `cvat_A` hand-corrected test (29 photos, 88 bricks) & val (14 photos, 40 bricks):**
+
+| Model (all from scratch, `imgsz=768`) | Val Mask mAP50-95 (14) | Test Mask mAP50-95 (29) | Test Box mAP50-95 | Test Mean / Med IoU | Test R@0.75 | Test R@0.90 | Test FP |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `baseline` (old `bricks_yolo.pt`) | 0.695 | 0.634 | 0.694 | 0.825 / 0.830 | 68/88 (77 %) | 25/88 (28 %) | **0** |
+| **`clean162_base`** *(adopted)* | 0.850 | **0.837 (+20.3 pp)** | 0.846 | **0.915 / 0.925** | 87/88 (99 %) | **64/88 (73 %)** | **0** |
+| `clean162_aug` (`copy_paste=0.3`) | **0.860** | 0.830 | **0.859** | 0.913 / 0.921 | **88/88 (100 %)** | 62/88 (70 %) | 2 |
+
+`clean162_base` achieves **+20.3 pp Mask mAP50-95**, **+9.5 pp Median IoU**,
+and **73 % Recall@0.90** (up from 28 %) with **0 false positives** on both val
+and test, and is adopted as the new `models/bricks_yolo.pt`.
+
+**Result 2: Physical measurements & shadow-shortcut diagnosis on the 54 old test photos (171 bricks):**
+
+Refitting `data/reference/part_sizes.csv` (`clean162_base` + LDraw calibration)
+collapses measured train footprints to true physical LEGO dimensions (e.g.
+`4073` `8.5×8.3 → 8.2×7.9 mm`, `3003` `20.0×18.2 → 17.9×17.1 mm` vs. `3022`
+`17.7×17.2 mm`, `3004` `19.5×12.3 → 17.8×9.9 mm` vs. `3023` `17.1×8.9 mm`,
+`3002` `30.1×19.4 → 26.6×16.3 mm` vs. `3021` `26.2×17.4 mm`).
+
+Evaluating the *unretrained* shape CNNs on `clean162_base` crops:
+
+| YOLO + refitted SizePrior | `ok1tq8ks` raw / +prior | `89lln462` raw / +prior | `stage1-41` 3-seed +prior (photo) | `old-19` 3-seed +prior (photo) |
+|---|---:|---:|---:|---:|
+| `baseline` (shadow-filled) | 0.678 / 0.854 | 0.649 / 0.877 | 0.821 (0.914) | 0.862 (0.907) |
+| `clean162_base` (shadow-free, **old CNN**) | 0.614 / 0.731 | 0.591 / 0.667 | 0.651 (0.741) | 0.741 (0.753) |
+
+Error diagnosis explains the entire drop cleanly:
+
+1. **Train/test mask mismatch (−5.8 to −6.4 pp raw CNN):** Both CNNs were
+   trained on crops cut by the old shadow-including YOLO; feeding tight
+   shadow-free masks directly without retraining the CNN hurts raw accuracy.
+2. **Removal of the shadow-width shortcut in `SizePrior`:** Under the old
+   shadow-filled YOLO, tall bricks cast wider shadows than plates inside the
+   same lighting session (`3004` `12.3 mm` vs. `3023` `9.3 mm`), so `SizePrior`
+   inadvertently used shadow width as a height proxy. Removing shadows makes
+   same-footprint bricks and plates physically identical from straight above,
+   causing 25 one-directional `brick → plate` errors (`3003 → 3022`: 13,
+   `3004 → 3023`: 7, `3009 → 3666`: 3, `3001 → 3020`: 1, `3002 → 3021`: 1).
+
+**Result 3: Live desk-lamp 2-view pairs under new lighting (`89lln462` + `find_and_name`):**
+
+Under unseen desk lighting (4 bricks: `4073`, `6215`, `3023`, standing `3062b`),
+the old shadow-shortcut fails badly (`1/4` correct on the bright pair, `2/4` on
+the dark pair), whereas the shadow-free models recover true mm sizes and jump
+to **3/4** (`clean162_base`: `4073` `7.6×7.4 mm` 100 %, `6215` `26.5×18.9 mm`
+90–99 %, `3023` `17.4×9.9 mm` 62 %, `3062b` `10.4×9.4 mm` 77 %) and **4/4**
+(`clean162_aug` on the bright 3-marker pair).
+
+**Conclusion:**
+
+- Hand-correcting all 162 train photos yields a dramatically better,
+  shadow-free, lighting-robust YOLO-seg model (`0.837` test Mask mAP50-95,
+  0 FP), which is now `models/bricks_yolo.pt` alongside the refitted
+  `data/reference/part_sizes.csv`.
+- Next required step to restore and surpass single-view accuracy on the 54 test
+  photos: **retrain the 41-part Stage 1 shape CNN** on training crops cut by
+  `clean162_base` so train and test masks match again, and collect a small
+  multi-view (`--side`) validation set to quantify 2-view Brick-vs-Plate gains.
 
 ## 2026-12-19: Stage 1 class expansion (19 → 41 parts) and LDraw size prior
 
