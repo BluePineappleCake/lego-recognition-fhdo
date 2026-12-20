@@ -34,8 +34,8 @@ Photo → Find bricks → Shape (CNN) + Colour → Inventory → "What can I bui
 | Step | What happens | Approach | Status |
 |---|---|---|---|
 | Capture | We photograph the bricks | Bricks on a printed capture sheet (template v2) with 4 ArUco markers, so every photo can be warped flat to the same scale (8 px/mm) | **in use**: 246 sheet photos of 19 parts |
-| Find bricks | Each brick is found and cut out | A YOLO-seg model with one class "brick", trained by us from scratch (the old colour threshold is in the Git tag `v1-legacy`) | **in use** on separated bricks; touching bricks and piles still open |
-| Shape | Each cut-out gets a part number, e.g. 3001 = brick 2×4 | CNN on greyscale cut-outs, trained on internet photos and renders plus our own renders (41 standard parts); a multi-pose LDraw-calibrated size prior (flat + side-lying mm) weighs the answer; optional `--side` 2-view fusion recovers brick height | **in use**: 41 parts (93.6 % internet val, 77.4 % mean / 78.9 % default single-view and 85.2 % per photo on shadow-free `clean162_base` sheet test), see [Where we are](#where-we-are) |
+| Find bricks | Each brick is found and cut out | A YOLO-seg model (`touching_v1`) with one class "brick", trained by us from scratch on 162 hand-corrected sheets + 500 synthetic touching-brick sheets (the old colour threshold is in the Git tag `v1-legacy`) | **in use** on separated bricks and small touching clusters; dense piles still open |
+| Shape | Each cut-out gets a part number, e.g. 3001 = brick 2×4 | CNN on greyscale cut-outs, trained on internet photos and renders plus our own renders (41 standard parts); a multi-pose LDraw-calibrated size prior (flat + side-lying mm) weighs the answer; optional `--side` 2-view fusion recovers brick height | **in use**: 41 parts (93.6 % internet val on training masks, 76.4 % mean / 78.9 % default single-view and 84.6 % per photo on shadow-free `touching_v1` sheet test), see [Where we are](#where-we-are) |
 | Colour | Each brick gets a LEGO colour | White balance with the grey card, then the nearest measured LEGO colour (CIEDE2000) | **in use**: `legorec.colour` + initial 8 measured colours in `data/reference/lego_colours.csv` (more colours & separate-session eval still open) |
 | Inventory | Everything is counted | Part, colour, count + confidence | planned |
 | Sets | We compare the inventory with official sets | Coverage and missing parts per set, using Rebrickable part lists | planned |
@@ -58,18 +58,20 @@ photos without the size prior (84 % with it), see the
 
 From the [experiment log](docs/experiments.md) (last entry: 2026-12-20):
 
-- **Whole pipeline on our own photos:** YOLO-seg (`clean162_base`, trained from
-  scratch on all 162 hand-corrected shadow-free train photos at `imgsz=768`)
-  reaches **0.837** Mask mAP50-95 (0.925 median IoU, **0 FP**) on the unseen
-  `cvat_A` hand-corrected test set and measures true physical brick dimensions
-  under new lighting. Paired with the `m2`-retrained 41-part Stage 1 shape
-  model (`shape_stage1`, 3 seeds) and the multi-pose LDraw-calibrated size
-  prior, the pipeline reaches **93.6 %** top-1 (**97.9 %** per capture) across
-  all 41 parts on `internet/val`, **77.4 %** mean (**78.9 %** top-1 / **95.9 %**
-  top-3 / **85.2 %** per photo for default `cpdo6z5r`) on single top-down
-  shadow-free test photos (where 53 % of remaining errors are physically
-  indistinguishable upright same-footprint brick vs. plate), and **4/4** in
-  2-view mode (`--side`) on a live desk-lamp 3-marker test pair. Default model:
+- **Whole pipeline on our own photos:** YOLO-seg (`touching_v1`, trained from
+  scratch on all 162 hand-corrected shadow-free train photos plus 500
+  synthetic touching-brick sheets at `imgsz=768`) reaches **0.842** Mask
+  mAP50-95 (**0.887** Box mAP50-95, **0.933** median IoU, **0 FP**) on the
+  unseen `cvat_A` hand-corrected test set and separates touching clusters
+  (4/4 masks on a live 4-brick touching cluster where `clean162_base` merged
+  all 4 into one blob). Paired with the `m2`-retrained 41-part Stage 1 shape
+  model (`shape_stage1`, 3 seeds) and the refitted multi-pose LDraw-calibrated
+  size prior, the pipeline reaches **93.6 %** top-1 (**97.9 %** per capture)
+  on `internet/val` (with its training masks), **76.4 %** mean (**78.9 %**
+  top-1 / **95.9 %** top-3 / **83.3 %** per photo for default `cpdo6z5r`) on
+  single top-down shadow-free test photos (where over half of remaining errors
+  are upright same-footprint brick vs. plate), and includes a relaxed ArUco
+  fallback for blurry far markers on angled `--side` photos. Default model:
   `cpdo6z5r` (best of the three `m2` Stage 1 seeds on `internet/val` macro-F1).
 - **The sheet gives the size:** every brick is measured in mm (long and short
   side). Weighing the CNN's answer with that size lifts our photos from about

@@ -18,10 +18,50 @@ MARKER_SIZE_MM = 30  # printed side length of each ArUco marker (template v2)
 # brick area relative to marker 0 in mm: x from, x to, y from, y to
 AREA_MM = (25, 160, 15, 170)
 
-_DETECTOR = cv2.aruco.ArucoDetector(
-    cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50),
-    cv2.aruco.DetectorParameters(),
-)
+_DICT = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+_DETECTOR = cv2.aruco.ArucoDetector(_DICT, cv2.aruco.DetectorParameters())
+
+
+def _make_relaxed_detector():
+    params = cv2.aruco.DetectorParameters()
+    params.minMarkerPerimeterRate = 0.01
+    params.polygonalApproxAccuracyRate = 0.08
+    params.adaptiveThreshWinSizeMin = 3
+    params.adaptiveThreshWinSizeMax = 53
+    params.adaptiveThreshWinSizeStep = 4
+    params.perspectiveRemoveIgnoredMarginPerCell = 0.2
+    params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+    return cv2.aruco.ArucoDetector(_DICT, params)
+
+
+_RELAXED_DETECTOR = _make_relaxed_detector()
+
+
+def _detect_markers(photo):
+    """Return {marker_id: corners (4x2)} for known sheet markers.
+
+    Falls back to unsharp + CLAHE with relaxed detector thresholds when fewer
+    than 3 markers are found on the raw image (helps on blurry far markers in
+    angled --side photos).
+    """
+
+    def run(detector, img):
+        corners, ids, _ = detector.detectMarkers(img)
+        if ids is None:
+            return {}
+        return {
+            int(i): c[0] for c, i in zip(corners, ids.flatten()) if int(i) in MARKERS_MM
+        }
+
+    detected = run(_DETECTOR, photo)
+    if len(detected) >= 3:
+        return detected
+
+    gray = cv2.cvtColor(photo, cv2.COLOR_BGR2GRAY) if photo.ndim == 3 else photo
+    sharp = cv2.addWeighted(gray, 1.8, cv2.GaussianBlur(gray, (0, 0), 2.0), -0.8, 0)
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(sharp)
+    relaxed = run(_RELAXED_DETECTOR, clahe)
+    return relaxed if len(relaxed) > len(detected) else detected
 
 
 def brick_area(photo, px_per_mm=PX_PER_MM):
@@ -45,12 +85,7 @@ def sheet_homography(photo, px_per_mm=PX_PER_MM):
     """
     if photo is None:
         raise ValueError("no image: cv2.imread could not read the file")
-    corners, ids, _ = _DETECTOR.detectMarkers(photo)
-    if ids is None:
-        return None
-    detected = {
-        int(i): c[0] for c, i in zip(corners, ids.flatten()) if int(i) in MARKERS_MM
-    }
+    detected = _detect_markers(photo)
     if len(detected) == 4:
         seen = np.array(
             [detected[i].mean(axis=0) for i in sorted(detected)], np.float64
