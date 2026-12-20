@@ -79,3 +79,20 @@ def test_three_markers_still_warp_bricks_accurately():
     cx2, cy2 = (mx2 + OFFSET) * SCALE, (my2 + OFFSET) * SCALE
     photo[cy2 - half : cy2 + half, cx2 - half : cx2 + half] = 255
     assert brick_area(photo, px_per_mm=px_per_mm) is None
+
+
+def test_blurry_low_contrast_markers_use_relaxed_fallback(monkeypatch):
+    """When the default detector misses markers on a soft angled shot, the
+    unsharp + CLAHE fallback still recovers the sheet homography."""
+    from legorec.segment import sheet
+
+    photo = _fake_sheet()
+    # Force default detector to see nothing so the fallback path is exercised
+    monkeypatch.setattr(
+        sheet,
+        "_DETECTOR",
+        type("Empty", (), {"detectMarkers": lambda self, img: ([], None, [])})(),
+    )
+    area = brick_area(photo, px_per_mm=4)
+    assert area is not None
+    assert np.allclose(area[30 * 4, 40 * 4].astype(int), (40, 40, 200), atol=30)

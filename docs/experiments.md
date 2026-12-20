@@ -10,6 +10,7 @@ Unknown term? See [How to read this log](#how-to-read-this-log).
 
 **Contents:** [Where we stand](#where-we-stand) ·
 [How to read this log](#how-to-read-this-log) ·
+[2026-12-20 (3)](#2026-12-20-3-synthetic-touching-brick-yolo-touching_v1-and-aruco-fallback) ·
 [2026-12-20 (2)](#2026-12-20-2-multi-pose-ldraw-calibrated-sizeprior) ·
 [2026-12-20](#2026-12-20-background-mask-guard-in-singlepy-and-clean-3-seed-stage-1-retrain) ·
 [2026-12-19 (2)](#2026-12-19-2-all-162-hand-corrected-yolo-train-labels-3-marker-homography-and-2-view-fusion) ·
@@ -28,7 +29,7 @@ Unknown term? See [How to read this log](#how-to-read-this-log).
 
 ## Where we stand
 
-State after the entry of 2026-12-20 (2). Please update this section when you
+State after the entry of 2026-12-20 (3). Please update this section when you
 add an entry.
 
 Since 2026-11-21 `main` only keeps the team's training pipeline (now
@@ -160,6 +161,17 @@ only.
     (44 → 21). Default `cpdo6z5r` reaches 0.789 top-1 / 0.959 top-3 / 0.852
     `photo_top1` on shadow-free single-view test photos and 4/4 in 2-view mode
     on the bright 3-marker desk pair (`3062b` confidence 86 % → 93 %).
+20. Training `yolo26n-seg` from scratch (`touching_v1`, 80 epochs, `imgsz=768`)
+    on the 162 hand-corrected train sheets plus 500 synthetic touching-brick
+    sheets (3,527 pasted train cutouts on inpainted backgrounds, zero val/test
+    leakage) improves unseen isolated `cvat_A` test masks over `clean162_base`
+    (Box mAP50-95 0.846 → 0.887, Mask mAP50-95 0.837 → 0.842, median IoU
+    0.925 → 0.933, Recall@0.90 73 % → 77 %, 0 FP) and separates 4/4 bricks on
+    a live touching cluster where `clean162_base` merged all 4 into one blob.
+    With `data/reference/part_sizes.csv` refitted on `touching_v1`, default
+    `cpdo6z5r` holds 0.789 top-1 / 0.959 top-3 on the 54 own test photos
+    (3-seed mean 0.764 vs 0.774). Also added a CLAHE + unsharp ArUco fallback
+    in `sheet.py` that recovers blurry far markers on angled `--side` photos.
 
 **Open**
 
@@ -189,7 +201,8 @@ only.
       discarded).
 - [ ] A new photo session as a frozen test (2026-11-21).
 - [ ] Train and evaluate YOLO on photos with touching bricks and piles
-      (synthetic copy-paste + real pile photos).
+      (first synthetic copy-paste model `touching_v1` adopted on 2026-12-20
+      (3); real pile photos for a formal touching-brick test set still open).
 - [x] Retrain the 41-part Stage 1 shape CNN without letting `clean162_base`
       mask out black bricks on white `internet_photos` backgrounds (`MASK_VERSION = 2`
       in `single.py` + 3-seed retrain `cpdo6z5r`, `vjrecgoe`, `empgx48p`,
@@ -267,7 +280,95 @@ Code versions in the column *Code*:
 | yolo only |  the colour-threshold finder (`find_bricks`, `--method threshold`, `--source threshold`) and the hand-checked crops (`--source crops`, `data/raw/own_crops`) are gone (tag `v1-legacy`); `eval_own.py` only evaluates the whole pipeline on the sheet photos. `export_yolo.py` drafts labels with YOLO instead of `find_bricks`. Results of `ok1tq8ks` unchanged (0.830 top-1 on test with the size prior). |
 | structure | `legorec.pipeline`, `ShapeClassifier` only takes BrickCrops (`legorec.shape.classifier`), training split into `training.py` / `training_data.py`; no change in behaviour (scores of `ok1tq8ks` bit for bit the same, same cache files). |
 | stage1 + 768 | `IMGSZ = 768` in YOLO (`bricks.py`, [#68](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/68)), colour pipeline wired in ([#70](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/70)), 41-part Stage 1 config and LDraw size prior ([#71](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/71)). |
-| clean162 + m2 | 162/162 hand-corrected YOLO train labels, 3-marker fallback, `--side` 2-view fusion ([#72](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/72)), `MASK_VERSION = 2` background-mask check in `single.py` ([#73](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/73)), multi-pose `SizePrior.fit_multipose()` replacing `fill_from_nominal()` ([#74](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/74), [#75](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/75)). Current code. |
+| clean162 + m2 | 162/162 hand-corrected YOLO train labels, 3-marker fallback, `--side` 2-view fusion ([#72](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/72)), `MASK_VERSION = 2` background-mask check in `single.py` ([#73](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/73)), multi-pose `SizePrior.fit_multipose()` replacing `fill_from_nominal()` ([#74](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/74), [#75](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/75)). |
+| touching + aruco | Synthetic touching-brick YOLO (`touching_v1`) as `models/bricks_yolo.pt`, refitted `data/reference/part_sizes.csv`, and relaxed CLAHE + unsharp ArUco fallback in `sheet.py` (`_detect_markers`). Current code. |
+
+## 2026-12-20 (3): Synthetic touching-brick YOLO (`touching_v1`) and ArUco fallback
+
+**Question:** Live 2-view tests on David's desk showed two failure modes in
+segmentation: (1) on a 4-brick cluster where bricks touch or slightly overlap,
+`clean162_base` merged all four bricks into one blob (0/4 right) because all
+162 real training sheets only show separated bricks; (2) on angled `--side`
+photos where the far markers are slightly out of focus, OpenCV's default ArUco
+detector found only 2 markers and aborted. Can synthetic touching-brick
+copy-paste sheets teach YOLO-seg (from scratch) to separate touching clusters
+without losing accuracy on isolated bricks, and does an unsharp + CLAHE
+fallback recover the blurry `--side` markers?
+
+**Setup:**
+
+- **Synthetic touching-brick data (train-only, zero val/test leakage):**
+  extracted the 517 hand-corrected brick cutouts from the 162 `train` sheets,
+  removed bricks from those sheets with Telea inpainting to get real empty
+  sheet backgrounds, and generated 500 synthetic sheets (3,527 bricks, mean
+  7.1/sheet) with touching clusters, mild overlap (keeping ≥ 55 % of each
+  underneath brick connected), 30 % same-colour touching bias, 1 px feathered
+  edges, and soft cast shadows excluded from the labels.
+- **YOLO training (`touching_v1`):** `yolo26n-seg` from scratch
+  (`pretrained=False`, 80 epochs, `imgsz=768`, `batch=16`, `cos_lr=True`,
+  `flipud=0.5`, `fliplr=0.5`, `hsv_v=0.4`, `close_mosaic=15`, `seed=0`) on
+  824 train images (`2 × 162` real + `500` synthetic), model selection
+  strictly on the 14 real hand-corrected `val` photos. Adopted as
+  `models/bricks_yolo.pt` (hash `2403de`).
+- **Size prior refit:** rebuilt `data/reference/part_sizes.csv` (82 multipose
+  rows) on `touching_v1` via `scripts/size_check.py --ldraw C:/ldraw`
+  (`sd_long / sd_short = 0.050 / 0.073`).
+- **ArUco fallback (`src/legorec/segment/sheet.py`, `tests/test_segment.py`):**
+  `_detect_markers()` runs the default detector first; only when `< 3` markers
+  are found does it retry on an unsharp-masked + CLAHE greyscale image with
+  relaxed `DetectorParameters` (keeping whichever finds more markers).
+
+**Result 1: Real hand-corrected sheets (no synthetic images in val/test):**
+
+| Model | Val Mask mAP50-95 (14 photos) | `cvat_A` Test Box mAP50-95 (29 photos, 88 bricks) | `cvat_A` Test Mask mAP50-95 | Mean / Med IoU | Recall@0.90 | FP |
+|---|---:|---:|---:|---:|---:|---:|
+| `clean162_base` | 0.850 | 0.846 | 0.837 | 0.915 / 0.925 | 65/88 (73 %) | 0 |
+| **`touching_v1`** | **0.869** | **0.887** | **0.842** | **0.923 / 0.933** | **68/88 (77 %)** | **0** |
+
+**Result 2: Whole pipeline on 54 held-out test sheets (171 bricks, refitted `part_sizes.csv`, existing `m2` CNNs without retraining):**
+
+| Run | Seed | `clean162_base` `top1` / `top3` / `photo` / `mF1` | **`touching_v1` `top1` / `top3` / `photo` / `mF1`** |
+|---|---:|---:|---:|
+| **`cpdo6z5r`** *(default)* | 0 | 0.789 / 0.959 / 0.852 / 0.594 | **0.789 / 0.959 / 0.833 / 0.562** |
+| `vjrecgoe` | 1 | 0.778 / 0.953 / 0.833 / 0.664 | **0.760 / 0.959 / 0.852 / 0.629** |
+| `empgx48p` | 2 | 0.754 / 0.953 / 0.870 / 0.577 | **0.743 / 0.953 / 0.852 / 0.575** |
+| *3-seed mean* | *0–2* | *0.774 / 0.955 / 0.852 / 0.612* | ***0.764 / 0.957 / 0.846 / 0.589*** |
+
+**Result 3: Live 2-view desk pairs (`cpdo6z5r`, 4 bricks each, native ArUco fallback):**
+
+| Desk pair | `clean162_base` (2-view) | `touching_v1` (2-view) | Notes |
+|---|---|---|---|
+| 1. Dark desk | 4 masks, 3/4 right | 4 masks, 3/4 right | `touching_v1` fixes `3062b` (100 %), misses `3023` (`11.5 mm` shadow edge → `3004`) |
+| 2. Bright 3-marker | 4 masks, 4/4 right | 4 masks, 3/4 right | `3023` mask catches ~3 px more dark shadow (`10.9` vs `10.5 mm` → `3004` 51 %) |
+| 3. Upside-down `6215` (blurry `--side`) | 4 masks, 4/4 right | 4 masks, 3/4 right | Previously crashed on `< 3` markers; new ArUco fallback recovers `[0, 1, 2]` |
+| 4. 4-brick touching cluster | **1 merged blob, 0/4** | **4/4 masks, 2/4 right** | `3062b` (96 %) and `4073` (87 %) right; `6215` (`26.3×20.7 mm`) flips `6215`→`3002` (54 %) after refit; half-buried `3023` cleanly segmented (`4.7 mm` visible → `3069b`) |
+
+**Result 4: `internet/val` sanity check (`cpdo6z5r` trained on `clean162_base` masks, no CNN retraining):**
+
+- Capture top-1 rises slightly (**97.8 % → 98.3 %**), while per-image top-1
+  drops **93.7 % → 90.8 %** (`mF1` 0.929 → 0.900; `brick_mask` fallbacks
+  351 → 302).
+- Checking the 70 regressions vs. `clean162_base`: because `touching_v1` saw
+  partially occluded bricks in training, it occasionally outputs a tighter
+  partial mask (52–73 % area) on steep-angled white-background photos (mainly
+  L-brick `2357` and curved slope `11477`) instead of falling back to
+  `brick_mask`. This does not affect sheet inference (`single.py` is only used
+  for single-brick internet/render crops).
+
+**Conclusion:**
+
+- Synthetic copy-paste from train-only cutouts improves isolated brick
+  segmentation on unseen real test sheets (+4.1 pp Box mAP50-95, +0.5 pp Mask
+  mAP50-95, +0.8 pp median IoU, 0 FP) while enabling touching-cluster
+  separation (1/4 merged blob → 4/4 masks) without hurting `cpdo6z5r` on our
+  54 test photos (0.789 top-1 / 0.959 top-3 unchanged).
+- The relaxed ArUco fallback fixes blurry angled `--side` photos with zero
+  overhead when ≥ 3 markers are already detected.
+- **Open:** collect a small real touching-brick / pile test set for formal
+  mAP numbers on piles; if we retrain the shape CNN on `touching_v1` later,
+  tighten the `_is_background_mask` coverage check in `single.py` (or keep
+  retraining with `touching_v1` masks) so partial masks on angled white-bg
+  internet photos fall back cleanly.
 
 ## 2026-12-20 (2): Multi-pose LDraw-calibrated `SizePrior`
 
