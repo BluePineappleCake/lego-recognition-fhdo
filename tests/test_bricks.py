@@ -52,6 +52,32 @@ def test_a_piece_inside_a_surer_brick_is_dropped():
     assert kept[0] is whole
 
 
+def test_overlapping_masks_become_exclusive_and_drop_slivers():
+    sure = np.zeros((20, 20), bool)
+    sure[2:14, 2:10] = True  # 12x8 brick
+    neighbour = np.zeros((20, 20), bool)
+    neighbour[4:12, 8:18] = True  # overlaps sure on columns 8..9 (16/80 < 0.5)
+    neighbour[6:8, 1:2] = True  # detached 2-px sliver on the far side of sure
+
+    kept = drop_inside([neighbour, sure], [0.7, 0.95])
+
+    assert len(kept) == 2
+    assert kept[0] is sure
+    assert not (kept[0] & kept[1]).any()  # strictly exclusive
+    assert kept[1][4:12, 10:18].all()
+    assert not kept[1][6:8, 1:2].any()  # detached sliver dropped
+
+
+def test_thin_border_sliver_is_filtered_out():
+    sliver = np.zeros((100, 100), bool)
+    sliver[10:24, 10:55] = True  # 14 px = 1.75 mm < MIN_SHORT_MM (3.5 mm)
+    brick = np.zeros((100, 100), bool)
+    brick[20:60, 20:80] = True  # 40 px = 5.0 mm >= MIN_SHORT_MM
+
+    assert not bricks._is_large_enough(sliver)
+    assert bricks._is_large_enough(brick)
+
+
 def _fake_yolo_result(mask_arrays):
     """Minimal stand-in for an Ultralytics predict() result with .masks.data."""
     from types import SimpleNamespace

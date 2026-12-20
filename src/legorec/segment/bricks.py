@@ -29,6 +29,7 @@ from legorec.types import BrickCrop
 IMGSZ = 768  # as in training (1024 clips long 1x6 bricks at the P3 box limit)
 MARGIN = 25  # pixels around each brick (about 3 mm)
 INSIDE = 0.5  # a mask more than half inside a surer one is dropped
+MIN_SHORT_MM = 3.5  # drops thin border slivers on warped/curved sheets
 
 _models = {}  # path -> loaded YOLO model
 
@@ -56,6 +57,24 @@ def brick_model_id(model=None) -> str:
     return hashlib.md5(path.read_bytes()).hexdigest()[:6]
 
 
+def _is_large_enough(mask: np.ndarray) -> bool:
+    """True if the mask's rotated short side is at least MIN_SHORT_MM."""
+    pts = cv2.findNonZero(mask.astype(np.uint8))
+    if pts is None:
+        return False
+    _, (w, h), _ = cv2.minAreaRect(pts)
+    return min(w, h) / PX_PER_MM >= MIN_SHORT_MM
+
+
+def _largest_component(mask: np.ndarray) -> np.ndarray:
+    """Keep only the largest connected region after trimming overlaps."""
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8))
+    if n <= 2:
+        return mask
+    best = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    return labels == best
+
+
 def brick_masks(area: np.ndarray, model=None, conf: float = 0.25) -> list[np.ndarray]:
     """Warped brick area (BGR) -> one boolean mask (area size) per brick."""
     result = load_yolo(model).predict(
@@ -64,19 +83,31 @@ def brick_masks(area: np.ndarray, model=None, conf: float = 0.25) -> list[np.nda
     if result.masks is None:
         return []
     masks = result.masks.data.cpu().numpy().astype(bool)
-    return drop_inside(list(masks), result.boxes.conf.cpu().numpy())
+    kept = drop_inside(list(masks), result.boxes.conf.cpu().numpy())
+    return [m for m in kept if _is_large_enough(m)]
 
 
 def drop_inside(masks: list[np.ndarray], confidences) -> list[np.ndarray]:
-    """Surest mask first; drop a mask that lies more than INSIDE in a surer one.
+    """Surest mask first; drop masks mostly inside surer ones and trim overlaps.
 
-    The model sometimes adds a piece of a long brick (1x6) as a second brick.
+    Keeps each pixel assigned to at most one brick (the surest one) and drops
+    detached slivers left behind after trimming.
     """
+    if not masks:
+        return []
     kept = []
+    claimed = np.zeros_like(masks[0], dtype=bool)
     for i in np.argsort(-np.asarray(confidences)):
-        mask = masks[i]
-        if all((mask & other).sum() <= INSIDE * mask.sum() for other in kept):
-            kept.append(mask)
+        mask = _largest_component(masks[i])
+        area = int(mask.sum())
+        if not area or (mask & claimed).sum() > INSIDE * area:
+            continue
+        if (mask & claimed).any():
+            mask = _largest_component(mask & ~claimed)
+            if not mask.any():
+                continue
+        claimed |= mask
+        kept.append(mask)
     return kept
 
 
