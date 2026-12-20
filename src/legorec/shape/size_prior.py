@@ -36,6 +36,9 @@ MIN_SD = 0.05
 POSE_DIFF_MM = 1.5  # minimum difference (mm) between flat and side-lying pose
 PRIOR_STRENGTH = 5.0  # weight of the LDraw estimate when a pose has few crops
 OUTLIER_LOG_DIST = 0.25  # drops gross outliers like two touching bricks
+# touching bricks can be partly covered by a neighbour (only shrinks visible size)
+OCCLUSION_PROB = 0.15
+OCCLUSION_SD = 0.45  # one-sided lower spread in log-mm (~50% visible at 1.5 sd)
 
 # per part: median of log(long), of log(short), robust sd of each, n crops
 Row = tuple[float, float, float, float, int]
@@ -52,6 +55,37 @@ def dimensions_px(crop) -> tuple[float, float]:
         return 1.0, 1.0
     _, (width, height), _ = cv2.minAreaRect(points)
     return max(width, height, 1.0), max(min(width, height), 1.0)
+
+
+def _occluded_log_density(
+    logs: np.ndarray,
+    log_long: float,
+    log_short: float,
+    sd_long: float,
+    sd_short: float,
+    norm_ll: np.ndarray,
+) -> np.ndarray:
+    """Mixture of the normal size density and an asymmetric lower-tail component.
+
+    Partial occlusion by a neighbouring brick can shrink a brick's visible
+    outline, never enlarge it. Keeping the upper tail sharp avoids confusing a
+    small brick with a huge one while stopping a half-covered brick from being
+    crushed by a 10-sigma lower-tail penalty.
+    """
+    sd_l_low = max(sd_long, OCCLUSION_SD)
+    sd_s_low = max(sd_short, OCCLUSION_SD)
+    sl = np.where(logs[:, 0] < log_long, sd_l_low, sd_long)
+    ss = np.where(logs[:, 1] < log_short, sd_s_low, sd_short)
+    occ_ll = (
+        -np.log(0.5 * (sd_long + sd_l_low))
+        - 0.5 * ((logs[:, 0] - log_long) / sl) ** 2
+        - np.log(0.5 * (sd_short + sd_s_low))
+        - 0.5 * ((logs[:, 1] - log_short) / ss) ** 2
+    )
+    a = np.log(1.0 - OCCLUSION_PROB) + norm_ll
+    b = np.log(OCCLUSION_PROB) + occ_ll
+    peak = np.maximum(a, b)
+    return peak + np.log(np.exp(a - peak) + np.exp(b - peak))
 
 
 def _median_and_sd(values: np.ndarray) -> tuple[float, float]:
@@ -287,6 +321,7 @@ class SizePrior:
         """
         dims = np.array([dimensions_px(crop) for crop in crops], dtype=np.float64)
         logs = np.log(dims.reshape(-1, 2) / self.px_per_mm)
+        touch = np.array([getattr(crop, "touching", False) for crop in crops], bool)
         all_rows = np.array([row[:4] for modes in self.poses.values() for row in modes])
         everything = [
             (
@@ -301,13 +336,19 @@ class SizePrior:
             comp = np.empty((len(modes), len(logs)), dtype=np.float64)
             for m, mode in enumerate(modes):
                 log_long, log_short, sd_long, sd_short = mode[:4]
-                comp[m] = (
-                    log_w
-                    - np.log(sd_long)
+                norm_ll = (
+                    -np.log(sd_long)
                     - 0.5 * ((logs[:, 0] - log_long) / sd_long) ** 2
                     - np.log(sd_short)
                     - 0.5 * ((logs[:, 1] - log_short) / sd_short) ** 2
                 )
+                if touch.any():
+                    occ_ll = _occluded_log_density(
+                        logs, log_long, log_short, sd_long, sd_short, norm_ll
+                    )
+                    comp[m] = log_w + np.where(touch, occ_ll, norm_ll)
+                else:
+                    comp[m] = log_w + norm_ll
             if len(modes) == 1:
                 out[:, j] = comp[0]
             else:

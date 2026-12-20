@@ -20,6 +20,7 @@ The steps, each in its own module:
 scripts/find_bricks.py runs this on photos and draws the result.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -48,7 +49,7 @@ def find_and_name(
     classifier=None,
     brick_model=None,
     palette=None,
-    side_photo: np.ndarray | None = None,
+    side_photo: np.ndarray | Sequence[np.ndarray] | None = None,
 ) -> list[FoundBrick]:
     """Sheet photo (BGR, as cv2.imread gives it) -> one FoundBrick per brick.
 
@@ -58,10 +59,11 @@ def find_and_name(
     palette: a legorec.colour.Palette; with it every brick also gets a
         colour (step 4). The grey card position must be set
         (legorec.colour.white_balance.GREY_CARD_MM).
-    side_photo: optional second angled photo (~35-45 deg) of the same
-        stationary bricks on the sheet. When given, each brick is matched via
-        the sheet homography and both views are fused in the shape CNN while
-        keeping the size prior from the top-down `photo`.
+    side_photo: optional angled photo (or sequence of angled photos from
+        different sides, ~35-45 deg) of the same stationary bricks on the
+        sheet. Each brick is matched via the sheet homography and all valid
+        side views are fused in the shape CNN while keeping the size prior
+        from the top-down `photo`.
 
     Raises ValueError if fewer than 3 markers are found or a photo is None
     (cv2.imread could not read the file).
@@ -69,9 +71,14 @@ def find_and_name(
     if classifier is None:
         classifier = _team_classifier()
     crops = bricks_on_sheet(photo, brick_model)  # steps 1 and 2
-    if side_photo is not None:
-        side_crops = side_brick_crops(side_photo, crops, brick_model)
-        parts = classifier.predict_multiview(crops, side_crops)  # step 3 (2 views)
+    side_photos = (
+        []
+        if side_photo is None
+        else ([side_photo] if isinstance(side_photo, np.ndarray) else list(side_photo))
+    )
+    if side_photos:
+        side_views = [side_brick_crops(sp, crops, brick_model) for sp in side_photos]
+        parts = classifier.predict_multiview(crops, side_views)  # step 3 (multi-view)
     else:
         parts = classifier.predict(crops)  # step 3
     if palette is None:
