@@ -128,6 +128,18 @@ def test_side_mask_quality_gate_rejects_clipped_and_oversized():
     )
 
 
+def test_touching_flags_detects_adjacent_bricks_only():
+    left = np.zeros((60, 60), bool)
+    left[10:30, 10:25] = True
+    right = np.zeros((60, 60), bool)
+    right[10:30, 26:40] = True  # 1 px gap along a 20 px edge -> touching
+    far = np.zeros((60, 60), bool)
+    far[42:55, 42:55] = True  # isolated
+
+    assert bricks._touching_flags([left, right, far]) == [True, True, False]
+    assert bricks._touching_flags([far]) == [False]
+
+
 def _fake_yolo_result(mask_arrays):
     """Minimal stand-in for an Ultralytics predict() result with .masks.data."""
     from types import SimpleNamespace

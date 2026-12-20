@@ -197,5 +197,10 @@ def test_predict_multiview_fuses_scores_and_keeps_top_size_prior(tmp_path):
         top_crops
     )
 
+    # Multiple side views (e.g. two opposite angles), with one gated out
+    multi = classifier.predict_multiview(top_crops, [[None], side_crops])
+    single = classifier.predict_multiview(top_crops, side_crops)
+    assert multi == single
+
     with pytest.raises(ValueError, match="side crop"):
         classifier.predict_multiview(top_crops, [])

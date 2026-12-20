@@ -30,6 +30,8 @@ IMGSZ = 768  # as in training (1024 clips long 1x6 bricks at the P3 box limit)
 MARGIN = 25  # pixels around each brick (about 3 mm)
 INSIDE = 0.5  # a mask more than half inside a surer one is dropped
 MIN_SHORT_MM = 3.5  # drops thin border slivers on warped/curved sheets
+TOUCH_PX = 3  # masks within 3 px (~0.4 mm) count as touching a neighbour
+MIN_TOUCH_PX = 10  # ignore 1-pixel corner grazes
 # quality gate for angled side masks: drop merged or wrong-neighbour masks
 MAX_SIDE_DIST = 0.35  # max centre offset relative to projected patch span
 SIDE_AREA_RANGE = (0.35, 4.0)  # min/max ratio of side mask area to projected footprint
@@ -114,6 +116,22 @@ def drop_inside(masks: list[np.ndarray], confidences) -> list[np.ndarray]:
     return kept
 
 
+def _touching_flags(masks: list[np.ndarray]) -> list[bool]:
+    """True for each mask that borders another brick on the sheet."""
+    if len(masks) < 2:
+        return [False] * len(masks)
+    board = np.zeros(masks[0].shape, np.int32)
+    for idx, mask in enumerate(masks, start=1):
+        board[mask] = idx
+    kernel = np.ones((2 * TOUCH_PX + 1, 2 * TOUCH_PX + 1), np.uint8)
+    flags = []
+    for idx, mask in enumerate(masks, start=1):
+        near = cv2.dilate(mask.astype(np.uint8), kernel) > 0
+        other_px = int((near & (board > 0) & (board != idx)).sum())
+        flags.append(other_px >= MIN_TOUCH_PX)
+    return flags
+
+
 def bricks_on_sheet(photo: np.ndarray, model=None) -> list[BrickCrop]:
     """Photo of the capture sheet (BGR, as cv2.imread gives it) -> BrickCrops.
 
@@ -125,10 +143,10 @@ def bricks_on_sheet(photo: np.ndarray, model=None) -> list[BrickCrop]:
         raise ValueError("not all 4 ArUco markers found: is this a photo of the sheet?")
     rgb = cv2.cvtColor(area, cv2.COLOR_BGR2RGB)
     h, w = mask_shape = area.shape[:2]
+    masks = [m for m in brick_masks(area, model) if m.shape == mask_shape and m.any()]
+    touching = _touching_flags(masks)
     crops = []
-    for mask in brick_masks(area, model):
-        if mask.shape != mask_shape or not mask.any():
-            continue
+    for mask, is_touching in zip(masks, touching):
         ys, xs = np.nonzero(mask)
         x0, y0 = max(xs.min() - MARGIN, 0), max(ys.min() - MARGIN, 0)
         x1, y1 = min(xs.max() + MARGIN + 1, w), min(ys.max() + MARGIN + 1, h)
@@ -137,6 +155,7 @@ def bricks_on_sheet(photo: np.ndarray, model=None) -> list[BrickCrop]:
                 image=rgb[y0:y1, x0:x1].copy(),
                 mask=mask[y0:y1, x0:x1].copy(),
                 bbox=(int(x0), int(y0), int(x1 - x0), int(y1 - y0)),
+                touching=is_touching,
             )
         )
     return crops

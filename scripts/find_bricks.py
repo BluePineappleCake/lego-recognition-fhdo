@@ -3,6 +3,7 @@
     python scripts/find_bricks.py data/raw/own_photos/MIXED*/IMG_8844.jpg
     python scripts/find_bricks.py photo1.jpg photo2.jpg
     python scripts/find_bricks.py top.jpg --side angled.jpg
+    python scripts/find_bricks.py top.jpg --side left.jpg right.jpg
     python scripts/find_bricks.py photo.jpg --shape-model models/shape_rydhagpu.pt
     python scripts/find_bricks.py photo.jpg --palette data/reference/lego_colours.csv
     python scripts/find_bricks.py photo.jpg --no-shape          # only find bricks (+ colour)
@@ -98,8 +99,9 @@ def parse_args():
     parser.add_argument("photos", nargs="+")
     parser.add_argument(
         "--side",
+        nargs="+",
         default=None,
-        help="optional angled photo of the same bricks (requires a single top photo)",
+        help="one or more angled photos of the same bricks (requires a single top photo)",
     )
     parser.add_argument("--brick-model", default=None, help="YOLO model (.pt)")
     parser.add_argument("--shape-model", default=None, help="shape CNN (.pt)")
@@ -132,14 +134,17 @@ def load_components(args):
         else:
             print("[colour] off (no data/reference/lego_colours.csv yet)")
 
-    side_photo = None
+    side_photos = None
     if args.side:
         if len(args.photos) != 1:
             raise SystemExit("--side requires exactly one top-down photo")
-        side_photo = cv2.imread(args.side)
-        if side_photo is None:
-            raise SystemExit(f"--side: not an image ({args.side})")
-    return classifier, palette, side_photo
+        side_photos = []
+        for sp in args.side:
+            img = cv2.imread(sp)
+            if img is None:
+                raise SystemExit(f"--side: not an image ({sp})")
+            side_photos.append(img)
+    return classifier, palette, side_photos
 
 
 def save_photo_outputs(
