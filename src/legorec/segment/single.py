@@ -64,19 +64,40 @@ def single_brick_crops(images, model=None) -> tuple[list[BrickCrop], int]:
     return crops, fallbacks
 
 
+def _border_distance(rgb: np.ndarray) -> np.ndarray:
+    """Per-pixel Lab distance from the median border colour."""
+    lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
+    bg = np.median(_border_pixels(lab), axis=0)
+    return np.linalg.norm(lab - bg, axis=2)
+
+
 def _is_background_mask(
     rgb: np.ndarray, mask: np.ndarray, thr: float = BRICK_MASK_THRESHOLD
 ) -> bool:
     """True if a YOLO mask mostly covers the image border colour or misses most
     of the foreground (e.g. a shadow-free YOLO masking the white strip next to
     a black brick on a white internet photo)."""
-    lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
-    bg = np.median(_border_pixels(lab), axis=0)
-    dist = np.linalg.norm(lab - bg, axis=2)
+    dist = _border_distance(rgb)
     if float((dist[mask] > thr).mean()) < 0.5:
         return True
     fg = dist > thr
     return bool(fg.sum() and float((mask & fg).sum()) / float(fg.sum()) < 0.5)
+
+
+def pad_on_canvas(
+    rgb: np.ndarray,
+) -> tuple[np.ndarray, tuple[int, int, int, int, int, int]]:
+    """Scale `rgb` to `SINGLE_LONG_SIDE` and centre it on a border-coloured
+    `SINGLE_CANVAS` square. Returns `(canvas_bgr, (y0, x0, sh, sw, h, w))`."""
+    h, w = rgb.shape[:2]
+    scale = SINGLE_LONG_SIDE / max(h, w)
+    small = cv2.resize(rgb, (max(1, round(w * scale)), max(1, round(h * scale))))
+    sh, sw = small.shape[:2]
+    canvas = np.empty((SINGLE_CANVAS, SINGLE_CANVAS, 3), np.uint8)
+    canvas[:] = np.median(_border_pixels(small), axis=0)
+    y0, x0 = (SINGLE_CANVAS - sh) // 2, (SINGLE_CANVAS - sw) // 2
+    canvas[y0 : y0 + sh, x0 : x0 + sw] = small
+    return canvas[:, :, ::-1], (y0, x0, sh, sw, h, w)  # YOLO expects BGR
 
 
 def single_brick_masks(
@@ -97,19 +118,9 @@ def single_brick_masks(
     Unlike brick_mask, YOLO leaves the shadow out, as on the sheet photos.
     """
     yolo = load_yolo(model)
-    canvases, places = [], []
-    for rgb in images_rgb:
-        h, w = rgb.shape[:2]
-        scale = SINGLE_LONG_SIDE / max(h, w)
-        small = cv2.resize(rgb, (max(1, round(w * scale)), max(1, round(h * scale))))
-        sh, sw = small.shape[:2]
-        edge = np.concatenate([small[0], small[-1], small[:, 0], small[:, -1]])
-        canvas = np.empty((SINGLE_CANVAS, SINGLE_CANVAS, 3), np.uint8)
-        canvas[:] = np.median(edge, axis=0)
-        y0, x0 = (SINGLE_CANVAS - sh) // 2, (SINGLE_CANVAS - sw) // 2
-        canvas[y0 : y0 + sh, x0 : x0 + sw] = small
-        canvases.append(canvas[:, :, ::-1])  # YOLO was trained on BGR (cv2)
-        places.append((y0, x0, sh, sw, h, w))
+    padded = [pad_on_canvas(rgb) for rgb in images_rgb]
+    canvases = [canvas for canvas, _ in padded]
+    places = [place for _, place in padded]
 
     masks = []
     for start in range(0, len(canvases), batch_size):
@@ -154,10 +165,7 @@ def brick_mask(rgb: np.ndarray, thr: float = BRICK_MASK_THRESHOLD) -> np.ndarray
     2.5 times more than in standard Lab. Returns an all-False mask if nothing
     stands out from the background.
     """
-    lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
-    background_colour = np.median(_border_pixels(lab), axis=0)
-    colour_distance = np.linalg.norm(lab - background_colour, axis=2)
-    mask = (colour_distance > thr).astype(np.uint8)
+    mask = (_border_distance(rgb) > thr).astype(np.uint8)
 
     kernel = _odd_kernel(int(0.02 * max(mask.shape)))
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)

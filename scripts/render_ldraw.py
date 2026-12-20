@@ -62,6 +62,13 @@ import numpy as np
 from bpy_extras.object_utils import world_to_camera_view
 from mathutils import Matrix, Vector
 
+# Allow `blender -b -P scripts/render_ldraw.py` to find legorec without pip install
+_SRC = str(Path(__file__).resolve().parents[1] / "src")
+if _SRC not in sys.path:
+    sys.path.insert(0, _SRC)
+
+from legorec.data.ldraw import load_ldraw
+
 # folder names of our data set (data/raw/internet/renders, photos_own_cutout)
 FOLDERS = {
     "2654": "2654 plate 2x2",
@@ -121,95 +128,9 @@ FLOORS = [
 ]
 LDU = 0.01  # metres per LDraw unit (real: 0.0004; larger is easier for the physics)
 MANIFEST_HEADER = ["file", "part", "colour", "floor", "pose_id", "view", "seed"]
-SEARCH_DIRS = ("parts", "p", "unofficial/parts", "unofficial/p")
 
 
 # ---------------------------------------------------------------- LDraw
-
-
-def find_ldraw_file(root: Path, name: str, hires: bool = True) -> Path:
-    """Look a file up like LDraw programs do. With hires, round primitives come
-    from p/48 (48 segments per circle instead of 16), if there is such a file."""
-    name = name.replace("\\", "/")
-    folders = (("p/48",) if hires and "/" not in name else ()) + SEARCH_DIRS
-    for folder in folders:
-        for candidate in (name, name.lower()):
-            path = root / folder / candidate
-            if path.is_file():
-                return path
-    raise FileNotFoundError(f"{name} not found in {root} ({', '.join(SEARCH_DIRS)})")
-
-
-def load_ldraw(root: Path, part: str, hires: bool = True):
-    """<part>.dat -> (vertices (N x 3, LDraw units), triangles (M x 3), description).
-
-    Follows sub-file references (line type 1) with their 4x4 matrices and the
-    BFC winding rules, so all faces point outwards. Lines (type 2, 5) are
-    skipped.
-    """
-    cache = {}
-    vertices, triangles = [], []
-    description = ""
-
-    def read(path):
-        if path not in cache:
-            cache[path] = path.read_text(
-                encoding="utf-8", errors="replace"
-            ).splitlines()
-        return cache[path]
-
-    def walk(path, matrix, invert, depth):
-        nonlocal description
-        ccw, invert_next = True, False
-        for line in read(path):
-            tokens = line.split()
-            if not tokens:
-                continue
-            kind = tokens[0]
-            if kind == "0":
-                # an alias ("~Moved to 6141") takes the description of the part it points to
-                if depth <= 1 and description.startswith("~"):
-                    description = ""
-                skip = ("!", "Name:", "Author:", "BFC", "//")
-                if (
-                    depth <= 1
-                    and not description
-                    and len(tokens) > 1
-                    and not tokens[1].startswith(skip)
-                ):
-                    description = " ".join(tokens[1:])
-                if len(tokens) > 1 and tokens[1] == "BFC":
-                    words = tokens[2:]
-                    if "CW" in words:
-                        ccw = False
-                    if "CCW" in words:
-                        ccw = True
-                    if "INVERTNEXT" in words:
-                        invert_next = True
-            elif kind == "1" and len(tokens) >= 15:
-                x, y, z, a, b, c, d, e, f, g, h, i = map(float, tokens[2:14])
-                local = np.array(
-                    [[a, b, c, x], [d, e, f, y], [g, h, i, z], [0, 0, 0, 1]]
-                )
-                child = find_ldraw_file(root, " ".join(tokens[14:]), hires)
-                walk(child, matrix @ local, invert != invert_next, depth + 1)
-                invert_next = False
-            elif kind in ("3", "4"):
-                n = int(kind)
-                points = np.array(tokens[2 : 2 + 3 * n], float).reshape(n, 3)
-                points = (matrix[:3, :3] @ points.T).T + matrix[:3, 3]
-                flip = (not ccw) != invert != (np.linalg.det(matrix[:3, :3]) < 0)
-                if flip:
-                    points = points[::-1]
-                start = len(vertices)
-                vertices.extend(points)
-                triangles.append((start, start + 1, start + 2))
-                if n == 4:
-                    triangles.append((start, start + 2, start + 3))
-                invert_next = False
-
-    walk(find_ldraw_file(root, f"{part}.dat"), np.eye(4), False, 0)
-    return np.array(vertices), np.array(triangles), description
 
 
 def read_colours(root: Path) -> dict[str, str]:
@@ -630,6 +551,59 @@ def main():
             )
 
 
+def _render_pose(
+    args,
+    part: str,
+    pose: int,
+    seed: int,
+    colours,
+    folder: Path,
+    obj,
+    part_nodes,
+    scene,
+    floor_nodes,
+    lights,
+    camera,
+    writer,
+) -> None:
+    """Drop `obj` in one random pose/colour/floor and render `args.views` angles."""
+    rng = random.Random(seed)
+    floor = randomise_light_and_floor(scene, floor_nodes, lights, rng, args.floors)
+    transparent = rng.random() < args.trans_share
+    choices = TRANS_COLOURS if transparent else OPAQUE_COLOURS
+    if floor == "white":  # a white brick on white paper is invisible in the render
+        choices = [c for c in choices if c != "White"]
+    colour = rng.choice(choices)
+    set_colour(part_nodes, colour_value(colours, colour), transparent, rng)
+    randomise_camera(camera, rng)
+    drop(scene, obj, rng, args.frames)
+
+    target = Vector(
+        np.mean([obj.matrix_world @ c for c in map(Vector, obj.bound_box)], axis=0)
+    )
+    radius = obj.dimensions.length / 2
+    elevation = math.radians(rng.uniform(*args.elevation))
+    azimuth = rng.uniform(0, 2 * math.pi)
+    pose_id = 3_000_000_000 + seed * 10
+    for view in range(args.views):
+        place_camera(
+            camera,
+            target,
+            radius,
+            min(elevation + math.radians(rng.uniform(-6, 6)), math.radians(89)),
+            azimuth + math.radians(view * rng.uniform(5, 12)),
+        )
+        set_crop(scene, camera, obj, rng.uniform(0.04, 0.15))
+        # the same id for every view: data.renders groups the split by it
+        name = f"{part}_{colour}_{view}_{pose_id}.jpeg"
+        scene.render.filepath = str(folder / name)
+        bpy.ops.render.render(write_still=True)
+        writer.writerow(
+            [f"{folder.name}/{name}", part, colour, floor, pose_id, view, seed]
+        )
+    print(f"[pose] {part} {pose + 1}/{args.poses}: {colour}")
+
+
 def render_part(
     args,
     root,
@@ -653,43 +627,22 @@ def render_part(
 
     for pose in range(args.poses):
         seed = args.seed * 1_000_000 + part_index * 10_000 + pose
-        rng = random.Random(seed)
-        floor = randomise_light_and_floor(scene, floor_nodes, lights, rng, args.floors)
-        transparent = rng.random() < args.trans_share
-        choices = TRANS_COLOURS if transparent else OPAQUE_COLOURS
-        if floor == "white":  # a white brick on white paper is invisible in the render
-            choices = [c for c in choices if c != "White"]
-        colour = rng.choice(choices)
-        hex_value = colour_value(colours, colour)
-        set_colour(part_nodes, hex_value, transparent, rng)
-        randomise_camera(camera, rng)
-        drop(scene, obj, rng, args.frames)
-
-        target = Vector(
-            np.mean([obj.matrix_world @ c for c in map(Vector, obj.bound_box)], axis=0)
+        _render_pose(
+            args,
+            part,
+            pose,
+            seed,
+            colours,
+            folder,
+            obj,
+            part_nodes,
+            scene,
+            floor_nodes,
+            lights,
+            camera,
+            writer,
         )
-        radius = obj.dimensions.length / 2
-        elevation = math.radians(rng.uniform(*args.elevation))
-        azimuth = rng.uniform(0, 2 * math.pi)
-        pose_id = 3_000_000_000 + seed * 10
-        for view in range(args.views):
-            place_camera(
-                camera,
-                target,
-                radius,
-                min(elevation + math.radians(rng.uniform(-6, 6)), math.radians(89)),
-                azimuth + math.radians(view * rng.uniform(5, 12)),
-            )
-            set_crop(scene, camera, obj, rng.uniform(0.04, 0.15))
-            # the same id for every view: data.renders groups the split by it
-            name = f"{part}_{colour}_{view}_{pose_id}.jpeg"
-            scene.render.filepath = str(folder / name)
-            bpy.ops.render.render(write_still=True)
-            writer.writerow(
-                [f"{folder.name}/{name}", part, colour, floor, pose_id, view, seed]
-            )
         manifest.flush()
-        print(f"[pose] {part} {pose + 1}/{args.poses}: {colour}")
 
     bpy.data.objects.remove(obj)
 

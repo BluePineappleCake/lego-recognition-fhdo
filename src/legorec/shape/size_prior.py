@@ -88,6 +88,67 @@ def physical_poses(
     return poses
 
 
+def _predict_pose_logs(
+    poses: list[tuple[float, float, float]], coef: np.ndarray
+) -> np.ndarray:
+    """Predicted log(long, short) in mm for each `(a, b, thickness)` pose."""
+    preds = np.array(
+        [[coef[0] * a + coef[1] * t, coef[0] * b + coef[1] * t] for a, b, t in poses],
+        dtype=np.float64,
+    )
+    return np.log(np.maximum(preds, 1.0))
+
+
+def _assign_to_poses(
+    dims: list,
+    poses: list[tuple[float, float, float]],
+    coef: np.ndarray,
+    cutoff_sq: float = 2.0 * OUTLIER_LOG_DIST**2,
+) -> tuple[list[list[tuple[float, float]]], list[tuple[int, float, float]]]:
+    """Assign measured `(long, short)` pairs to their nearest physical pose,
+    dropping gross outliers (e.g. touching bricks)."""
+    clusters: list[list[tuple[float, float]]] = [[] for _ in poses]
+    inliers: list[tuple[int, float, float]] = []
+    if len(dims) == 0:
+        return clusters, inliers
+    log_preds = _predict_pose_logs(poses, coef)
+    for l_mm, s_mm in np.asarray(dims, dtype=np.float64).reshape(-1, 2):
+        dists = np.sum((np.log([l_mm, s_mm]) - log_preds) ** 2, axis=1)
+        best = int(np.argmin(dists))
+        if dists[best] <= cutoff_sq:
+            clusters[best].append((l_mm, s_mm))
+            inliers.append((best, l_mm, s_mm))
+    return clusters, inliers
+
+
+def _shrink_pose(
+    pts: list[tuple[float, float]],
+    pred_log: np.ndarray,
+    cal_sd: tuple[float, float],
+    prior_strength: float,
+) -> Row:
+    """Empirical-Bayes blend of observed pose crops with the calibrated prior."""
+    pl, ps = float(pred_log[0]), float(pred_log[1])
+    cal_l, cal_s = cal_sd
+    n = len(pts)
+    if n == 0:
+        return (pl, ps, cal_l, cal_s, 0)
+    lpts = np.log(np.asarray(pts, dtype=np.float64))
+    el, emp_l = _median_and_sd(lpts[:, 0])
+    es, emp_s = _median_and_sd(lpts[:, 1])
+    ml = (n * el + prior_strength * pl) / (n + prior_strength)
+    ms = (n * es + prior_strength * ps) / (n + prior_strength)
+    if n < 5:
+        return (ml, ms, cal_l, cal_s, n)
+    sdl = float(
+        np.sqrt((n * emp_l**2 + prior_strength * cal_l**2) / (n + prior_strength))
+    )
+    sds = float(
+        np.sqrt((n * emp_s**2 + prior_strength * cal_s**2) / (n + prior_strength))
+    )
+    return (ml, ms, sdl, sds, n)
+
+
 def _fit_projection_law(
     dimensions_mm_per_part: dict[str, list],
     nominal_mm: dict[str, tuple[float, float, float]],
@@ -99,29 +160,16 @@ def _fit_projection_law(
     squares. Returns `(coef, cal_sd_long, cal_sd_short)`.
     """
     coef = np.array([1.0, 0.15], dtype=np.float64)
-    cutoff_sq = 2.0 * OUTLIER_LOG_DIST**2
     poses_by_part = {p: physical_poses(*dims) for p, dims in nominal_mm.items()}
 
     for _ in range(5):
         xs, ys = [], []
-        for part, dims in dimensions_mm_per_part.items():
-            if part not in poses_by_part or len(dims) == 0:
-                continue
-            poses = poses_by_part[part]
-            preds = np.array(
-                [
-                    [coef[0] * a + coef[1] * t, coef[0] * b + coef[1] * t]
-                    for a, b, t in poses
-                ],
-                dtype=np.float64,
+        for part, poses in poses_by_part.items():
+            _, inliers = _assign_to_poses(
+                dimensions_mm_per_part.get(part, []), poses, coef
             )
-            log_preds = np.log(np.maximum(preds, 1.0))
-            for l_mm, s_mm in np.asarray(dims, dtype=np.float64).reshape(-1, 2):
-                dists = np.sum((np.log([l_mm, s_mm]) - log_preds) ** 2, axis=1)
-                best = int(np.argmin(dists))
-                if dists[best] > cutoff_sq:
-                    continue
-                a, b, t = poses[best]
+            for idx, l_mm, s_mm in inliers:
+                a, b, t = poses[idx]
                 xs.extend([[a, t], [b, t]])
                 ys.extend([l_mm, s_mm])
         if len(xs) < 4:
@@ -131,29 +179,41 @@ def _fit_projection_law(
         coef, *_ = np.linalg.lstsq(np.asarray(xs), np.asarray(ys), rcond=None)
 
     res_long, res_short = [], []
-    for part, dims in dimensions_mm_per_part.items():
-        if part not in poses_by_part or len(dims) == 0:
-            continue
-        poses = poses_by_part[part]
-        preds = np.array(
-            [
-                [coef[0] * a + coef[1] * t, coef[0] * b + coef[1] * t]
-                for a, b, t in poses
-            ],
-            dtype=np.float64,
-        )
-        log_preds = np.log(np.maximum(preds, 1.0))
-        for l_mm, s_mm in np.asarray(dims, dtype=np.float64).reshape(-1, 2):
-            log_obs = np.log([l_mm, s_mm])
-            dists = np.sum((log_obs - log_preds) ** 2, axis=1)
-            best = int(np.argmin(dists))
-            if dists[best] <= cutoff_sq:
-                res_long.append(float(log_obs[0] - log_preds[best, 0]))
-                res_short.append(float(log_obs[1] - log_preds[best, 1]))
+    for part, poses in poses_by_part.items():
+        log_preds = _predict_pose_logs(poses, coef)
+        _, inliers = _assign_to_poses(dimensions_mm_per_part.get(part, []), poses, coef)
+        for idx, l_mm, s_mm in inliers:
+            res_long.append(float(np.log(l_mm) - log_preds[idx, 0]))
+            res_short.append(float(np.log(s_mm) - log_preds[idx, 1]))
 
     sd_long = max(MIN_SD, float(np.sqrt(np.mean(np.square(res_long)))))
     sd_short = max(MIN_SD, float(np.sqrt(np.mean(np.square(res_short)))))
     return coef, sd_long, sd_short
+
+
+def _fit_linear_size(
+    x_long: np.ndarray, x_short: np.ndarray, y_long: np.ndarray, y_short: np.ndarray
+) -> np.ndarray:
+    """Solve `y = a * nominal + b * height` jointly across long and short sides."""
+    coef, *_ = np.linalg.lstsq(
+        np.vstack([x_long, x_short]), np.concatenate([y_long, y_short]), rcond=None
+    )
+    return coef
+
+
+def _loo_calibration_rmse(
+    x_long: np.ndarray, x_short: np.ndarray, y_long: np.ndarray, y_short: np.ndarray
+) -> tuple[float, float]:
+    """Leave-one-part-out log RMSE of the shared linear size calibration."""
+    loo_l, loo_s = [], []
+    for i in range(len(y_long)):
+        keep = [j for j in range(len(y_long)) if j != i]
+        c_i = _fit_linear_size(x_long[keep], x_short[keep], y_long[keep], y_short[keep])
+        loo_l.append(np.log(max(float(x_long[i] @ c_i), 1.0)) - np.log(y_long[i]))
+        loo_s.append(np.log(max(float(x_short[i] @ c_i), 1.0)) - np.log(y_short[i]))
+    return float(np.sqrt(np.mean(np.square(loo_l)))), float(
+        np.sqrt(np.mean(np.square(loo_s)))
+    )
 
 
 @dataclass
@@ -206,141 +266,69 @@ class SizePrior:
         coef, cal_sd_long, cal_sd_short = _fit_projection_law(
             dimensions_mm_per_part, nominal_mm
         )
-        cutoff_sq = 2.0 * OUTLIER_LOG_DIST**2
+        cal_sd = (cal_sd_long, cal_sd_short)
         poses_out: dict[str, list[Row]] = {}
 
-        for part, (nom_l, nom_w, nom_h) in sorted(nominal_mm.items()):
-            phys = physical_poses(nom_l, nom_w, nom_h)
-            preds = np.array(
-                [
-                    [coef[0] * a + coef[1] * t, coef[0] * b + coef[1] * t]
-                    for a, b, t in phys
-                ],
-                dtype=np.float64,
+        for part, dims_cad in sorted(nominal_mm.items()):
+            phys = physical_poses(*dims_cad)
+            log_preds = _predict_pose_logs(phys, coef)
+            clusters, _ = _assign_to_poses(
+                dimensions_mm_per_part.get(part, []), phys, coef
             )
-            log_preds = np.log(np.maximum(preds, 1.0))
+            poses_out[part] = [
+                _shrink_pose(pts, log_preds[i], cal_sd, prior_strength)
+                for i, pts in enumerate(clusters)
+            ]
 
-            clusters: list[list[tuple[float, float]]] = [[] for _ in phys]
-            raw = dimensions_mm_per_part.get(part, [])
-            if len(raw) > 0:
-                for l_mm, s_mm in np.asarray(raw, dtype=np.float64).reshape(-1, 2):
-                    log_obs = np.log([l_mm, s_mm])
-                    dists = np.sum((log_obs - log_preds) ** 2, axis=1)
-                    best = int(np.argmin(dists))
-                    if dists[best] <= cutoff_sq:
-                        clusters[best].append((l_mm, s_mm))
-
-            rows: list[Row] = []
-            for i, pts in enumerate(clusters):
-                pl, ps = float(log_preds[i, 0]), float(log_preds[i, 1])
-                n = len(pts)
-                if n > 0:
-                    lpts = np.log(np.asarray(pts, dtype=np.float64))
-                    el, emp_sd_l = _median_and_sd(lpts[:, 0])
-                    es, emp_sd_s = _median_and_sd(lpts[:, 1])
-                    ml = (n * el + prior_strength * pl) / (n + prior_strength)
-                    ms = (n * es + prior_strength * ps) / (n + prior_strength)
-                    if n >= 5:
-                        sdl = float(
-                            np.sqrt(
-                                (n * emp_sd_l**2 + prior_strength * cal_sd_long**2)
-                                / (n + prior_strength)
-                            )
-                        )
-                        sds = float(
-                            np.sqrt(
-                                (n * emp_sd_s**2 + prior_strength * cal_sd_short**2)
-                                / (n + prior_strength)
-                            )
-                        )
-                    else:
-                        sdl, sds = cal_sd_long, cal_sd_short
-                else:
-                    ml, ms, sdl, sds = pl, ps, cal_sd_long, cal_sd_short
-                rows.append((ml, ms, sdl, sds, n))
-            poses_out[part] = rows
-
-        # Keep any measured parts that were absent from nominal_mm as single-mode
-        for part, dims in sorted(dimensions_mm_per_part.items()):
-            if part not in poses_out and len(dims) > 0:
-                logs = np.log(np.asarray(dims, dtype=np.float64).reshape(-1, 2))
-                long_mm, long_sd = _median_and_sd(logs[:, 0])
-                short_mm, short_sd = _median_and_sd(logs[:, 1])
-                poses_out[part] = [(long_mm, short_mm, long_sd, short_sd, len(logs))]
-
+        # Keep any measured parts absent from nominal_mm as single-mode
+        fallback = cls.fit(
+            {p: d for p, d in dimensions_mm_per_part.items() if p not in poses_out}
+        )
+        for part, row in fallback.sizes.items():
+            poses_out[part] = [row]
         return cls(sizes={}, poses=poses_out)
 
     def fill_from_nominal(
         self, nominal_mm: dict[str, tuple[float, float, float]]
     ) -> "SizePrior":
-        """Fill unmeasured parts from nominal CAD sizes (long, short, height) in mm.
+        """Fill unmeasured parts from nominal CAD sizes `(long, short, height)` in mm.
 
-        Fits a shared 2-parameter linear model (`measured = a * nominal + b * height`)
-        on the empirically measured parts (`n > 0`) that appear in `nominal_mm` to
-        account for sheet perspective and side-wall projection. Unmeasured parts
-        receive `n = 0` and conservative log-space spreads combining the mean
-        empirical spread with leave-one-part-out calibration RMSE in quadrature.
-        Measured rows are never overwritten.
+        Fits `measured = a * nominal + b * height` on measured parts (`n > 0`)
+        and adds unmeasured parts (`n = 0`) with conservative log-space spreads
+        combining mean empirical spread with leave-one-part-out RMSE.
         """
         measured = [
-            part
-            for part, row in sorted(self.sizes.items())
-            if row[4] > 0 and part in nominal_mm
+            p for p, row in sorted(self.sizes.items()) if row[4] > 0 and p in nominal_mm
         ]
         if len(measured) < 2:
             raise ValueError(
                 "need at least 2 measured parts in nominal_mm to calibrate size prior"
             )
 
-        x_long = np.array(
-            [[nominal_mm[p][0], nominal_mm[p][2]] for p in measured], dtype=np.float64
-        )
-        x_short = np.array(
-            [[nominal_mm[p][1], nominal_mm[p][2]] for p in measured], dtype=np.float64
-        )
+        x_long = np.array([[nominal_mm[p][0], nominal_mm[p][2]] for p in measured])
+        x_short = np.array([[nominal_mm[p][1], nominal_mm[p][2]] for p in measured])
         y_long = np.array([np.exp(self.sizes[p][0]) for p in measured])
         y_short = np.array([np.exp(self.sizes[p][1]) for p in measured])
+        coef = _fit_linear_size(x_long, x_short, y_long, y_short)
+        cal_l, cal_s = _loo_calibration_rmse(x_long, x_short, y_long, y_short)
 
-        coef, *_ = np.linalg.lstsq(
-            np.vstack([x_long, x_short]), np.concatenate([y_long, y_short]), rcond=None
-        )
-
-        # Leave-one-part-out log RMSE to capture calibration error honestly
-        loo_long, loo_short = [], []
-        for i in range(len(measured)):
-            keep = [j for j in range(len(measured)) if j != i]
-            c_i, *_ = np.linalg.lstsq(
-                np.vstack([x_long[keep], x_short[keep]]),
-                np.concatenate([y_long[keep], y_short[keep]]),
-                rcond=None,
-            )
-            loo_long.append(
-                np.log(max(float(x_long[i] @ c_i), 1.0)) - np.log(y_long[i])
-            )
-            loo_short.append(
-                np.log(max(float(x_short[i] @ c_i), 1.0)) - np.log(y_short[i])
-            )
-
-        emp_sd_long = float(np.mean([self.sizes[p][2] for p in measured]))
-        emp_sd_short = float(np.mean([self.sizes[p][3] for p in measured]))
-        cal_sd_long = float(np.sqrt(np.mean(np.square(loo_long))))
-        cal_sd_short = float(np.sqrt(np.mean(np.square(loo_short))))
-        sd_long = max(MIN_SD, float(np.hypot(emp_sd_long, cal_sd_long)))
-        sd_short = max(MIN_SD, float(np.hypot(emp_sd_short, cal_sd_short)))
+        emp_l = float(np.mean([self.sizes[p][2] for p in measured]))
+        emp_s = float(np.mean([self.sizes[p][3] for p in measured]))
+        sd_long = max(MIN_SD, float(np.hypot(emp_l, cal_l)))
+        sd_short = max(MIN_SD, float(np.hypot(emp_s, cal_s)))
 
         filled = dict(self.sizes)
-        for part, (nom_long, nom_short, nom_height) in sorted(nominal_mm.items()):
-            if part in filled:
-                continue
-            pred_long = max(float(coef[0] * nom_long + coef[1] * nom_height), 1.0)
-            pred_short = max(float(coef[0] * nom_short + coef[1] * nom_height), 1.0)
-            filled[part] = (
-                float(np.log(pred_long)),
-                float(np.log(pred_short)),
-                sd_long,
-                sd_short,
-                0,
-            )
+        for part, (nom_l, nom_s, nom_h) in sorted(nominal_mm.items()):
+            if part not in filled:
+                pl = max(float(coef[0] * nom_l + coef[1] * nom_h), 1.0)
+                ps = max(float(coef[0] * nom_s + coef[1] * nom_h), 1.0)
+                filled[part] = (
+                    float(np.log(pl)),
+                    float(np.log(ps)),
+                    sd_long,
+                    sd_short,
+                    0,
+                )
         return SizePrior(filled, px_per_mm=self.px_per_mm, path=self.path)
 
     @classmethod
