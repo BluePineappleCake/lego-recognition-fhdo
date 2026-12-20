@@ -29,7 +29,7 @@ BRICK_MASK_THRESHOLD = 12.0  # colour distance of brick_mask, see there
 # Raise MASK_VERSION when the masks made here change in another way than
 # through the numbers above (a new step, other logic). mask_tag() is part of
 # the cache names of the training images, so old crops are not reused.
-MASK_VERSION = 1
+MASK_VERSION = 2  # v2: reject YOLO masks that cover white background instead of brick
 
 
 def mask_tag() -> str:
@@ -56,12 +56,27 @@ def single_brick_crops(images, model=None) -> tuple[list[BrickCrop], int]:
     rgbs = [_to_rgb(image) for image in images]
     crops, fallbacks = [], 0
     for rgb, mask in zip(rgbs, single_brick_masks(rgbs, model)):
-        if mask is None:
+        if mask is None or _is_background_mask(rgb, mask):
             mask = brick_mask(rgb)
             fallbacks += 1
         h, w = mask.shape
         crops.append(BrickCrop(rgb, mask, (0, 0, w, h)))
     return crops, fallbacks
+
+
+def _is_background_mask(
+    rgb: np.ndarray, mask: np.ndarray, thr: float = BRICK_MASK_THRESHOLD
+) -> bool:
+    """True if a YOLO mask mostly covers the image border colour or misses most
+    of the foreground (e.g. a shadow-free YOLO masking the white strip next to
+    a black brick on a white internet photo)."""
+    lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
+    bg = np.median(_border_pixels(lab), axis=0)
+    dist = np.linalg.norm(lab - bg, axis=2)
+    if float((dist[mask] > thr).mean()) < 0.5:
+        return True
+    fg = dist > thr
+    return bool(fg.sum() and float((mask & fg).sum()) / float(fg.sum()) < 0.5)
 
 
 def single_brick_masks(

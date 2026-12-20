@@ -164,6 +164,22 @@ def test_single_brick_crops_use_yolo_and_fall_back_to_brick_mask(monkeypatch):
     assert single.single_brick_crops([]) == ([], 0)  # no YOLO needed
 
 
+def test_single_brick_crops_rejects_background_mask_on_black_brick(monkeypatch):
+    from legorec.segment import single
+
+    image = np.full((60, 80, 3), 240, np.uint8)  # white background
+    image[20:40, 20:60] = 15  # black brick
+    bad_yolo = np.zeros((60, 80), bool)
+    bad_yolo[5:18, 20:60] = True  # accidentally masked the white strip above it
+    monkeypatch.setattr(
+        single, "single_brick_masks", lambda images, model=None: [bad_yolo]
+    )
+
+    crops, fallbacks = single.single_brick_crops([image])
+    assert fallbacks == 1
+    assert np.array_equal(crops[0].mask, brick_mask(image))
+
+
 def test_empty_mask_gives_the_whole_image():
     crop = BrickCrop(_rect_image(), np.zeros((400, 400), bool), (0, 0, 400, 400))
     assert preprocess_crop(crop).shape == (96, 96)
