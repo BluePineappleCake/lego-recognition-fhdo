@@ -62,6 +62,13 @@ import numpy as np
 from bpy_extras.object_utils import world_to_camera_view
 from mathutils import Matrix, Vector
 
+# Allow `blender -b -P scripts/render_ldraw.py` to find legorec without pip install
+_SRC = str(Path(__file__).resolve().parents[1] / "src")
+if _SRC not in sys.path:
+    sys.path.insert(0, _SRC)
+
+from legorec.data.ldraw import load_ldraw
+
 # folder names of our data set (data/raw/internet/renders, photos_own_cutout)
 FOLDERS = {
     "2654": "2654 plate 2x2",
@@ -121,95 +128,9 @@ FLOORS = [
 ]
 LDU = 0.01  # metres per LDraw unit (real: 0.0004; larger is easier for the physics)
 MANIFEST_HEADER = ["file", "part", "colour", "floor", "pose_id", "view", "seed"]
-SEARCH_DIRS = ("parts", "p", "unofficial/parts", "unofficial/p")
 
 
 # ---------------------------------------------------------------- LDraw
-
-
-def find_ldraw_file(root: Path, name: str, hires: bool = True) -> Path:
-    """Look a file up like LDraw programs do. With hires, round primitives come
-    from p/48 (48 segments per circle instead of 16), if there is such a file."""
-    name = name.replace("\\", "/")
-    folders = (("p/48",) if hires and "/" not in name else ()) + SEARCH_DIRS
-    for folder in folders:
-        for candidate in (name, name.lower()):
-            path = root / folder / candidate
-            if path.is_file():
-                return path
-    raise FileNotFoundError(f"{name} not found in {root} ({', '.join(SEARCH_DIRS)})")
-
-
-def load_ldraw(root: Path, part: str, hires: bool = True):
-    """<part>.dat -> (vertices (N x 3, LDraw units), triangles (M x 3), description).
-
-    Follows sub-file references (line type 1) with their 4x4 matrices and the
-    BFC winding rules, so all faces point outwards. Lines (type 2, 5) are
-    skipped.
-    """
-    cache = {}
-    vertices, triangles = [], []
-    description = ""
-
-    def read(path):
-        if path not in cache:
-            cache[path] = path.read_text(
-                encoding="utf-8", errors="replace"
-            ).splitlines()
-        return cache[path]
-
-    def walk(path, matrix, invert, depth):
-        nonlocal description
-        ccw, invert_next = True, False
-        for line in read(path):
-            tokens = line.split()
-            if not tokens:
-                continue
-            kind = tokens[0]
-            if kind == "0":
-                # an alias ("~Moved to 6141") takes the description of the part it points to
-                if depth <= 1 and description.startswith("~"):
-                    description = ""
-                skip = ("!", "Name:", "Author:", "BFC", "//")
-                if (
-                    depth <= 1
-                    and not description
-                    and len(tokens) > 1
-                    and not tokens[1].startswith(skip)
-                ):
-                    description = " ".join(tokens[1:])
-                if len(tokens) > 1 and tokens[1] == "BFC":
-                    words = tokens[2:]
-                    if "CW" in words:
-                        ccw = False
-                    if "CCW" in words:
-                        ccw = True
-                    if "INVERTNEXT" in words:
-                        invert_next = True
-            elif kind == "1" and len(tokens) >= 15:
-                x, y, z, a, b, c, d, e, f, g, h, i = map(float, tokens[2:14])
-                local = np.array(
-                    [[a, b, c, x], [d, e, f, y], [g, h, i, z], [0, 0, 0, 1]]
-                )
-                child = find_ldraw_file(root, " ".join(tokens[14:]), hires)
-                walk(child, matrix @ local, invert != invert_next, depth + 1)
-                invert_next = False
-            elif kind in ("3", "4"):
-                n = int(kind)
-                points = np.array(tokens[2 : 2 + 3 * n], float).reshape(n, 3)
-                points = (matrix[:3, :3] @ points.T).T + matrix[:3, 3]
-                flip = (not ccw) != invert != (np.linalg.det(matrix[:3, :3]) < 0)
-                if flip:
-                    points = points[::-1]
-                start = len(vertices)
-                vertices.extend(points)
-                triangles.append((start, start + 1, start + 2))
-                if n == 4:
-                    triangles.append((start, start + 2, start + 3))
-                invert_next = False
-
-    walk(find_ldraw_file(root, f"{part}.dat"), np.eye(4), False, 0)
-    return np.array(vertices), np.array(triangles), description
 
 
 def read_colours(root: Path) -> dict[str, str]:
@@ -610,9 +531,7 @@ def main():
     with open(manifest_path, "a", newline="", encoding="utf-8") as manifest:
         writer = csv.writer(manifest, lineterminator="\n")
         if new_manifest:
-            writer.writerow(
-                ["file", "part", "colour", "floor", "pose_id", "view", "seed"]
-            )
+            writer.writerow(MANIFEST_HEADER)
         for part_index, part in enumerate(args.parts):
             render_part(
                 args,

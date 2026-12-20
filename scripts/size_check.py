@@ -22,69 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
-LDRAW_MM_PER_LDU = 0.4
-
-
-def _find_ldraw_file(name: str, ldraw: Path) -> Path | None:
-    rel = name.replace("\\", "/")
-    for base in (ldraw / "parts", ldraw / "p", ldraw / "parts" / "s"):
-        for candidate in (base / rel, base / rel.lower()):
-            if candidate.exists():
-                return candidate
-    return None
-
-
-def _ldraw_vertices(part_file: Path, ldraw: Path, matrix: np.ndarray) -> list:
-    verts = []
-    with open(part_file, encoding="utf-8", errors="replace") as file:
-        for line in file:
-            toks = line.strip().split()
-            if not toks:
-                continue
-            code = toks[0]
-            if code == "1" and len(toks) >= 15:
-                vals = [float(v) for v in toks[2:14]]
-                sub_m = np.array(
-                    [
-                        [vals[3], vals[4], vals[5], vals[0]],
-                        [vals[6], vals[7], vals[8], vals[1]],
-                        [vals[9], vals[10], vals[11], vals[2]],
-                        [0.0, 0.0, 0.0, 1.0],
-                    ]
-                )
-                sub_path = _find_ldraw_file(" ".join(toks[14:]), ldraw)
-                if sub_path is not None:
-                    verts.extend(_ldraw_vertices(sub_path, ldraw, matrix @ sub_m))
-            elif code in ("3", "4"):
-                n_pts = 3 if code == "3" else 4
-                if len(toks) >= 2 + 3 * n_pts:
-                    for i in range(n_pts):
-                        pt = np.array(
-                            [
-                                float(toks[2 + 3 * i]),
-                                float(toks[3 + 3 * i]),
-                                float(toks[4 + 3 * i]),
-                                1.0,
-                            ]
-                        )
-                        verts.append((matrix @ pt)[:3])
-    return verts
-
-
-def ldraw_nominal_mm(part_id: str, ldraw: Path) -> tuple[float, float, float]:
-    """(long_mm, short_mm, height_mm) of `part_id` from the local LDraw library."""
-    candidates = [f"{part_id}.dat", f"{part_id}b.dat", f"{part_id}a.dat"]
-    if part_id.endswith(("a", "b")):
-        candidates.append(f"{part_id[:-1]}.dat")
-    part_file = next(
-        (ldraw / "parts" / c for c in candidates if (ldraw / "parts" / c).exists()),
-        None,
-    )
-    if part_file is None:
-        raise FileNotFoundError(f"no LDraw .dat found for {part_id} under {ldraw}")
-    arr = np.asarray(_ldraw_vertices(part_file, ldraw, np.eye(4)), dtype=np.float64)
-    dx, dy, dz = (arr.max(axis=0) - arr.min(axis=0)) * LDRAW_MM_PER_LDU
-    return float(max(dx, dz)), float(min(dx, dz)), float(dy)
+from legorec.data.ldraw import nominal_size_mm
 
 
 def train_sheet_crops() -> dict[str, list]:
@@ -137,7 +75,7 @@ def main():
             else set()
         )
         all_parts = sorted({p for p, d in mm.items() if d} | internet_parts)
-        nominal = {p: ldraw_nominal_mm(p, args.ldraw) for p in all_parts}
+        nominal = {p: nominal_size_mm(p, args.ldraw) for p in all_parts}
         prior = SizePrior.fit_multipose(mm, nominal)
     else:
         prior = SizePrior.fit(mm)

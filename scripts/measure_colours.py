@@ -55,7 +55,7 @@ def train_photos() -> set[Path]:
     return {Path(p.path).resolve() for p in train}
 
 
-def main():
+def parse_args():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -67,29 +67,17 @@ def main():
         help="folder of dedicated colour-reference photos (skips sheets.csv train check)",
     )
     parser.add_argument("--out", default=str(TABLE))
-    args = parser.parse_args()
+    return parser.parse_args()
 
+
+def measure_rows(rows, photos_root: Path, train: set[Path] | None) -> dict[int, list]:
+    """Measure white-balanced Lab values for every valid row in `colour_photos.csv`."""
     import cv2
 
-    from legorec.colour import Palette, brick_lab, sheet_gains
-    from legorec.paths import own_photos_dir
+    from legorec.colour import brick_lab, sheet_gains
     from legorec.segment import bricks_on_sheet
 
-    names = read_names(args.colors)
-    if args.photos_dir is not None:
-        photos_root = Path(args.photos_dir)
-        train = None
-        print(f"[info] dedicated photos folder {photos_root} (split check off)")
-    else:
-        photos_root = own_photos_dir()
-        train = train_photos()
-    labs = defaultdict(list)
-    with open(args.photos_csv, newline="", encoding="utf-8") as f:
-        rows = list(csv.DictReader(f))
-    if args.colors is not None:
-        unknown = sorted({int(r["colour_id"]) for r in rows} - names.keys())
-        if unknown:
-            raise SystemExit(f"colour ids not in {args.colors}: {unknown}")
+    labs: dict[int, list] = defaultdict(list)
     for row in rows:
         path = (photos_root / row["photo"]).resolve()
         if train is not None and path not in train:
@@ -107,7 +95,44 @@ def main():
         crops = bricks_on_sheet(photo)
         labs[int(row["colour_id"])] += [brick_lab(c, gains) for c in crops]
         print(f"{row['photo']}: {len(crops)} bricks, colour {row['colour_id']}")
+    return labs
 
+
+def print_summary(palette, labs: dict[int, list], out: str) -> None:
+    from legorec.colour.lab import delta_e_2000
+
+    print(f"\n{'id':>5}  {'name':24}{'n':>5}{'L':>8}{'a':>8}{'b':>8}  spread dE")
+    for i, c in enumerate(palette.ids):
+        spread = np.median(delta_e_2000(np.array(labs[c]), palette.lab[i]))
+        L, a, b = palette.lab[i]
+        print(
+            f"{c:>5}  {palette.names[i][:23]:24}{len(labs[c]):>5}"
+            f"{L:>8.1f}{a:>8.1f}{b:>8.1f}  {spread:.1f}"
+        )
+    print(f"[done] -> {out}, commit it")
+
+
+def main():
+    args = parse_args()
+
+    from legorec.colour import Palette
+    from legorec.paths import own_photos_dir
+
+    names = read_names(args.colors)
+    if args.photos_dir is not None:
+        photos_root, train = Path(args.photos_dir), None
+        print(f"[info] dedicated photos folder {photos_root} (split check off)")
+    else:
+        photos_root, train = own_photos_dir(), train_photos()
+
+    with open(args.photos_csv, newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    if args.colors is not None:
+        unknown = sorted({int(r["colour_id"]) for r in rows} - names.keys())
+        if unknown:
+            raise SystemExit(f"colour ids not in {args.colors}: {unknown}")
+
+    labs = measure_rows(rows, photos_root, train)
     ids = sorted(c for c in labs if labs[c])
     if not ids:
         raise SystemExit("no brick measured: check the paths and the split")
@@ -118,18 +143,7 @@ def main():
         [len(labs[c]) for c in ids],
     )
     palette.to_csv(args.out)
-
-    print(f"\n{'id':>5}  {'name':24}{'n':>5}{'L':>8}{'a':>8}{'b':>8}  spread dE")
-    from legorec.colour.lab import delta_e_2000
-
-    for i, c in enumerate(ids):
-        spread = np.median(delta_e_2000(np.array(labs[c]), palette.lab[i]))
-        L, a, b = palette.lab[i]
-        print(
-            f"{c:>5}  {palette.names[i][:23]:24}{len(labs[c]):>5}"
-            f"{L:>8.1f}{a:>8.1f}{b:>8.1f}  {spread:.1f}"
-        )
-    print(f"[done] -> {args.out}, commit it")
+    print_summary(palette, labs, args.out)
 
 
 if __name__ == "__main__":

@@ -108,6 +108,64 @@ def bricks_on_sheet(photo: np.ndarray, model=None) -> list[BrickCrop]:
     return crops
 
 
+def _project_patch_bounds(crop: BrickCrop, H_inv: np.ndarray, img_shape):
+    """Project one top-down brick into raw angled-photo patch coordinates.
+
+    Returns (ix0, iy0, ix1, iy1, tx, ty, span) with target centre (tx, ty)
+    inside the patch.
+    """
+    x0_mm, _, y0_mm, _ = AREA_MM
+    h_img, w_img = img_shape
+    bx, by, bw, bh = crop.bbox
+    ys, xs = np.nonzero(crop.mask)
+    ox, oy = x0_mm * PX_PER_MM + bx, y0_mm * PX_PER_MM + by
+    pad = 4 * PX_PER_MM  # 4 mm around the box before projecting
+
+    sheet_pts = np.array(
+        [
+            [ox - pad, oy - pad],
+            [ox + bw + pad, oy - pad],
+            [ox + bw + pad, oy + bh + pad],
+            [ox - pad, oy + bh + pad],
+            [ox + float(xs.mean()), oy + float(ys.mean())],
+        ],
+        dtype=np.float64,
+    ).reshape(-1, 1, 2)
+    pts = cv2.perspectiveTransform(sheet_pts, H_inv).reshape(-1, 2)
+    corners, target = pts[:4], pts[4]
+
+    x_min, x_max = corners[:, 0].min(), corners[:, 0].max()
+    y_min, y_max = corners[:, 1].min(), corners[:, 1].max()
+    span = max(float(x_max - x_min), float(y_max - y_min), 1.0)
+    ix0 = max(0, round(x_min - 0.12 * span))
+    ix1 = min(w_img, round(x_max + 0.12 * span))
+    iy0 = max(0, round(y_min - 0.40 * span))  # taller bricks stick out upwards
+    iy1 = min(h_img, round(y_max + 0.12 * span))
+    return ix0, iy0, ix1, iy1, float(target[0] - ix0), float(target[1] - iy0), span
+
+
+def _closest_mask(result, place, tx: float, ty: float, span: float):
+    """Pick the YOLO mask closest to the projected brick centre."""
+    if result.masks is None or not len(result.masks):
+        return None
+    cy0, cx0, sh, sw, ph, pw = place
+    chosen, best_dist = None, float("inf")
+    for mask_t in result.masks.data:
+        m = mask_t.cpu().numpy()[cy0 : cy0 + sh, cx0 : cx0 + sw]
+        m = cv2.resize(
+            m.astype(np.uint8), (pw, ph), interpolation=cv2.INTER_NEAREST
+        ).astype(bool)
+        if not m.any():
+            continue
+        my, mx = np.nonzero(m)
+        # tall bricks sit slightly above their base on the sheet
+        dy = 0.7 * (my.mean() - (ty - 0.12 * span))
+        dist = float(np.hypot(mx.mean() - tx, dy))
+        if dist < best_dist:
+            best_dist, chosen = dist, m
+    return chosen
+
+
 def side_brick_crops(
     side_photo: np.ndarray, top_crops: list[BrickCrop], model=None
 ) -> list[BrickCrop]:
@@ -120,9 +178,9 @@ def side_brick_crops(
     """
     from legorec.segment.single import (
         SINGLE_CANVAS,
-        SINGLE_LONG_SIDE,
         YOLO_CONF,
         brick_mask,
+        pad_on_canvas,
     )
 
     if not top_crops:
@@ -134,80 +192,23 @@ def side_brick_crops(
         )
     H_inv = np.linalg.inv(H_side)
     yolo = load_yolo(model)
-    x0_mm, _, y0_mm, _ = AREA_MM
-    h_img, w_img = side_photo.shape[:2]
-    pad = 4 * PX_PER_MM
 
     crops = []
     for tc in top_crops:
-        bx, by, bw, bh = tc.bbox
-        ys, xs = np.nonzero(tc.mask)
-        cx_sheet = x0_mm * PX_PER_MM + bx + float(xs.mean())
-        cy_sheet = y0_mm * PX_PER_MM + by + float(ys.mean())
-
-        sheet_pts = np.array(
-            [
-                [x0_mm * PX_PER_MM + bx - pad, y0_mm * PX_PER_MM + by - pad],
-                [x0_mm * PX_PER_MM + bx + bw + pad, y0_mm * PX_PER_MM + by - pad],
-                [x0_mm * PX_PER_MM + bx + bw + pad, y0_mm * PX_PER_MM + by + bh + pad],
-                [x0_mm * PX_PER_MM + bx - pad, y0_mm * PX_PER_MM + by + bh + pad],
-                [cx_sheet, cy_sheet],
-            ],
-            dtype=np.float64,
-        ).reshape(-1, 1, 2)
-        pts = cv2.perspectiveTransform(sheet_pts, H_inv).reshape(-1, 2)
-        corners, target = pts[:4], pts[4]
-
-        x_min, x_max = corners[:, 0].min(), corners[:, 0].max()
-        y_min, y_max = corners[:, 1].min(), corners[:, 1].max()
-        span = max(float(x_max - x_min), float(y_max - y_min), 1.0)
-
-        ix0 = max(0, round(x_min - 0.12 * span))
-        ix1 = min(w_img, round(x_max + 0.12 * span))
-        iy0 = max(0, round(y_min - 0.40 * span))
-        iy1 = min(h_img, round(y_max + 0.12 * span))
-
-        patch_rgb = cv2.cvtColor(side_photo[iy0:iy1, ix0:ix1], cv2.COLOR_BGR2RGB)
-        ph, pw = patch_rgb.shape[:2]
-        tx, ty = float(target[0] - ix0), float(target[1] - iy0)
-
-        scale = SINGLE_LONG_SIDE / max(ph, pw)
-        small = cv2.resize(
-            patch_rgb, (max(1, round(pw * scale)), max(1, round(ph * scale)))
+        ix0, iy0, ix1, iy1, tx, ty, span = _project_patch_bounds(
+            tc, H_inv, side_photo.shape[:2]
         )
-        sh, sw = small.shape[:2]
-        edge = np.concatenate([small[0], small[-1], small[:, 0], small[:, -1]])
-        canvas = np.empty((SINGLE_CANVAS, SINGLE_CANVAS, 3), np.uint8)
-        canvas[:] = np.median(edge, axis=0)
-        cy0, cx0 = (SINGLE_CANVAS - sh) // 2, (SINGLE_CANVAS - sw) // 2
-        canvas[cy0 : cy0 + sh, cx0 : cx0 + sw] = small
-
+        patch_rgb = cv2.cvtColor(side_photo[iy0:iy1, ix0:ix1], cv2.COLOR_BGR2RGB)
+        canvas_bgr, place = pad_on_canvas(patch_rgb)
         result = yolo.predict(
-            [canvas[:, :, ::-1]],
+            [canvas_bgr],
             imgsz=SINGLE_CANVAS,
             conf=YOLO_CONF,
             retina_masks=True,
             verbose=False,
         )[0]
-
-        chosen = None
-        if result.masks is not None and len(result.masks):
-            best_dist = float("inf")
-            for mask_t in result.masks.data:
-                m = mask_t.cpu().numpy()[cy0 : cy0 + sh, cx0 : cx0 + sw]
-                m = cv2.resize(
-                    m.astype(np.uint8), (pw, ph), interpolation=cv2.INTER_NEAREST
-                ).astype(bool)
-                if not m.any():
-                    continue
-                my, mx = np.nonzero(m)
-                dist = float(
-                    np.hypot(mx.mean() - tx, 0.7 * (my.mean() - (ty - 0.12 * span)))
-                )
-                if dist < best_dist:
-                    best_dist = dist
-                    chosen = m
-        if chosen is None:
-            chosen = brick_mask(patch_rgb)
-        crops.append(BrickCrop(patch_rgb, chosen, (ix0, iy0, ix1 - ix0, iy1 - iy0)))
+        mask = _closest_mask(result, place, tx, ty, span)
+        if mask is None:
+            mask = brick_mask(patch_rgb)
+        crops.append(BrickCrop(patch_rgb, mask, (ix0, iy0, ix1 - ix0, iy1 - iy0)))
     return crops

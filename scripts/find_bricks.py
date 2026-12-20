@@ -93,7 +93,7 @@ def run_on_photo(photo: np.ndarray, classifier, brick_model, palette, side_photo
     return crops, labels
 
 
-def main():
+def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("photos", nargs="+")
     parser.add_argument(
@@ -108,8 +108,11 @@ def main():
     parser.add_argument("--no-colour", action="store_true")
     parser.add_argument("--no-size-prior", action="store_true")
     parser.add_argument("--out", default=str(processed_dir() / "find_bricks"))
-    args = parser.parse_args()
+    return parser.parse_args()
 
+
+def load_components(args):
+    """Load optional shape classifier, colour palette, and side-view photo."""
     classifier = None
     if not args.no_shape:
         from legorec.shape.classifier import load_classifier  # here: needs torch
@@ -136,7 +139,25 @@ def main():
         side_photo = cv2.imread(args.side)
         if side_photo is None:
             raise SystemExit(f"--side: not an image ({args.side})")
+    return classifier, palette, side_photo
 
+
+def save_photo_outputs(
+    path: Path, photo: np.ndarray, crops, labels: list[str], out: Path
+) -> None:
+    """Save cropped bricks, annotated warped area, and print one line per brick."""
+    print(f"{path.name}: {len(crops)} bricks")
+    for number, (crop, label) in enumerate(zip(crops, labels), start=1):
+        name = f"{path.stem}_b{number:02d}.png"
+        cv2.imwrite(str(out / name), cv2.cvtColor(crop.image, cv2.COLOR_RGB2BGR))
+        print(f"  {number:2d}  {label or '-':<28}  {name}")
+    area = brick_area(photo, PX_PER_MM)
+    cv2.imwrite(str(out / f"{path.stem}.jpg"), draw(area, crops, labels))
+
+
+def main():
+    args = parse_args()
+    classifier, palette, side_photo = load_components(args)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
@@ -152,14 +173,7 @@ def main():
         except ValueError as error:  # markers not found
             print(f"[skip] {path}: {error}")
             continue
-
-        print(f"{path.name}: {len(crops)} bricks")
-        for number, (crop, label) in enumerate(zip(crops, labels), start=1):
-            name = f"{path.stem}_b{number:02d}.png"
-            cv2.imwrite(str(out / name), cv2.cvtColor(crop.image, cv2.COLOR_RGB2BGR))
-            print(f"  {number:2d}  {label or '-':<28}  {name}")
-        area = brick_area(photo, PX_PER_MM)
-        cv2.imwrite(str(out / f"{path.stem}.jpg"), draw(area, crops, labels))
+        save_photo_outputs(path, photo, crops, labels, out)
     print(f"[done] -> {out}")
 
 
