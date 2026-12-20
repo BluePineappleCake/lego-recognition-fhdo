@@ -163,17 +163,16 @@ pytest   # all tests should pass; without PyTorch a few are skipped. No dataset 
 The data is **not** in this repository. [`data/README.md`](data/README.md)
 shows the folder layout and how to download everything.
 
-- **Training data for the team's model:** photos and renders of 18 parts
+- **Training data for the team's model:** photos and renders of 41 parts
   from the [TU Gdańsk LEGO set](https://mostwiedzy.pl/en/open-research-data/lego-bricks-for-training-classification-network,202309140842198941751-0)
   into `data/raw/internet/`, and our own renders into `data/raw/own_renders/`.
   Which folders and how to name them: [`data/README.md`](data/README.md),
   sections 2b and 2d.
 - **Our own photos (finding bricks and evaluation):** sheet photos in a
-  private Kaggle dataset. The shape model trains on them only for parts
-  without internet data (at the moment 4073, `own_photo_parts`). YOLO trains
-  on their train split and picks its best epoch on val; the size table
-  (`data/reference/part_sizes.csv`) is measured on train. Only their test
-  split is unseen.
+  private Kaggle dataset. The shape model only uses `own_photo_parts` (4073)
+  from the train split; YOLO trains on their train split and picks its best
+  epoch on val; the size table (`data/reference/part_sizes.csv`) is measured
+  on train. Only their test split is unseen.
 - **Splits:** the files `data/splits/*.csv` say which image belongs to train,
   val or test. They are in Git, so everyone uses exactly the same split.
   - Never regenerate a split file: results can only be compared on the same
@@ -284,14 +283,16 @@ The older Kaggle-render runs and their notebook setup are in the Git tag
 
 ## Find and name the bricks on a sheet photo
 
-`scripts/find_bricks.py` runs the first steps of the pipeline on photos of the
-capture sheet: warp the photo flat, find every brick, and give each one a part
-number with the shape model.
+`scripts/find_bricks.py` runs the pipeline on photos of the capture sheet:
+warp the photo flat, find every brick, name its part with the shape model, and
+name its LEGO colour if `data/reference/lego_colours.csv` is present.
 
 ```powershell
 python scripts/find_bricks.py data/raw/own_photos/MIXED*/IMG_8844.jpg
 python scripts/find_bricks.py top.jpg --side angled.jpg      # top-down + ~35-45° view
-python scripts/find_bricks.py photo.jpg --no-shape           # only find the bricks
+python scripts/find_bricks.py photo.jpg --palette data/reference/lego_colours.csv
+python scripts/find_bricks.py photo.jpg --no-shape           # only find bricks (+ colour)
+python scripts/find_bricks.py photo.jpg --no-colour          # skip colour step
 ```
 
 - It writes the photo with numbered outlines and one crop per brick to
@@ -301,14 +302,14 @@ python scripts/find_bricks.py photo.jpg --no-shape           # only find the bri
 - The part numbers come from `models/shape.pt` (or `--shape-model`), weighed
   by the measured size of every brick in mm (the **size prior**, table
   `data/reference/part_sizes.csv`). `--no-size-prior` switches it off. After
-  new sheet photos, rebuild the table with `python scripts/size_check.py`
-  and commit it.
+  new sheet photos, rebuild the 41-part multi-pose table with
+  `python scripts/size_check.py --ldraw <path-to-ldraw>` and commit it.
 
 To evaluate shape models on real photos:
 
 ```powershell
-python scripts/eval_own.py --size-prior --models models/shape_ok1tq8ks.pt  # whole pipeline, our test photos
-python scripts/eval_internet.py                                             # internet photos, val split
+python scripts/eval_own.py --size-prior --models models/shape_cpdo6z5r.pt  # whole pipeline, our test photos
+python scripts/eval_internet.py                                            # internet photos, val split
 ```
 
 Both explain at the top what they report. `eval_own.py` uses the test split of
@@ -317,18 +318,26 @@ parts that all of them know, and the script does exactly that.
 
 ## Use the pipeline in code
 
-This is the interface for the other pipeline steps (colour, inventory):
+This is the interface for the other pipeline steps (inventory, sets):
 
 ```python
 import cv2
+from legorec.colour import Palette
 from legorec.pipeline import find_and_name
 
-for brick in find_and_name(cv2.imread("IMG_8844.jpg")):
-    print(brick.part, brick.confidence, brick.crop.bbox)  # e.g. 3001 0.93 (...)
+palette = Palette.from_csv("data/reference/lego_colours.csv")
+for brick in find_and_name(cv2.imread("IMG_8844.jpg"), palette=palette):
+    colour = brick.colour.name if brick.colour else "-"
+    print(brick.part, f"{brick.confidence:.0%}", colour, brick.crop.bbox)
 ```
 
+Pass `side_photo=cv2.imread("angled.jpg")` as well to fuse a second ~35–45°
+view of the same stationary bricks.
+
 - `brick.crop` is a `BrickCrop`: the image, the mask of the brick and its
-  position on the sheet (8 px/mm). The colour step starts from it.
+  position on the sheet (8 px/mm).
+- `brick.colour` is a `ColourMatch` (id, name, delta E, confidence), or `None`
+  if no palette was passed.
 - `confidence` is the model's probability for its answer (0 to 1). It is **not
   calibrated** yet: on real photos the model can be wrong with 70–80 %
   confidence.
@@ -499,7 +508,7 @@ All files, by pipeline step:
 | Train / val / test | *Train*: the model learns from it. *Val*: we use it to choose (best epoch, settings). *Test*: only for the final number. |
 | Frozen test set | A test set that never changes and is never used for decisions. We do not have one yet: the test split of `sheets.csv` comes from the same sessions as train and val. |
 | Crop | The cut-out of one brick, scaled to 96 × 96 grey pixels. This is what the CNN sees. |
-| Baseline | The team's config (`configs/shape_internet_own.yaml`). Every variant is compared against it. |
+| Baseline | The team's current default config (`configs/shape_stage1.yaml`, 41 parts; the earlier 19-part baseline is `configs/shape_internet_own.yaml`). |
 | Top-1 / top-3 accuracy | Share of images where the right part is the model's first guess / among its three best guesses. |
 | Macro-F1 | The F1 score of every part, averaged, so every part counts the same. Used to pick the best epoch. |
 | pp | Percentage points: from 94.45 % to 92.35 % is -2.1 pp. |
