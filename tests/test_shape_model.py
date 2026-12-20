@@ -186,3 +186,36 @@ def test_size_prior_fit_multipose_separates_flat_and_side_poses(tmp_path):
     ll = loaded.log_likelihood(crops, ["3004", "3023"])
     assert ll[0, 0] > ll[0, 1] + 5.0
     assert ll[1, 0] > ll[1, 1]
+
+
+def test_size_prior_relaxes_lower_tail_only_for_touching_bricks():
+    from legorec.shape.size_prior import SizePrior
+
+    prior = SizePrior.fit(
+        {
+            "3023": [(17.1, 9.0)] * 5,
+            "4073": [(8.6, 8.3)] * 5,
+            "2456": [(50.4, 17.8)] * 5,
+        }
+    )
+    # Half-buried 1x2 plate (17.5 x 4.8 mm): isolated gets crushed, touching does not
+    isolated = _rectangle_crop(17.5, 4.8)
+    touching = _rectangle_crop(17.5, 4.8)
+    touching.touching = True
+    ll_iso = prior.log_likelihood([isolated], ["3023"])[0, 0]
+    ll_tch = prior.log_likelihood([touching], ["3023"])[0, 0]
+    assert ll_iso < -30.0
+    assert ll_tch > ll_iso + 25.0
+
+    # A small touching brick (4073) must still strongly prefer 4073 over huge 2456
+    small_touch = _rectangle_crop(8.6, 8.3)
+    small_touch.touching = True
+    ll_small = prior.log_likelihood([small_touch], ["4073", "2456"])
+    assert ll_small[0, 0] > ll_small[0, 1] + 4.0
+
+    # Upper tail stays sharp: occlusion cannot make a brick look larger than it is
+    oversized = _rectangle_crop(17.5, 16.0)
+    oversized.touching = True
+    ll_over_iso = prior.log_likelihood([_rectangle_crop(17.5, 16.0)], ["3023"])[0, 0]
+    ll_over_tch = prior.log_likelihood([oversized], ["3023"])[0, 0]
+    assert abs(ll_over_tch - ll_over_iso) < 0.5

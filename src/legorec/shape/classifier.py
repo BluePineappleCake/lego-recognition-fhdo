@@ -118,30 +118,46 @@ class ShapeClassifier:
     def predict_multiview(
         self,
         crops: list[BrickCrop],
-        side_crops: list[BrickCrop | None],
+        side_crops: list[BrickCrop | None] | list[list[BrickCrop | None]],
         side_weight: float = 0.5,
     ) -> list[tuple[str, float]]:
         """Combine top-down crops with matched angled-view crops of the same bricks.
 
-        Fuses raw CNN logits as `(1 - side_weight) * top + side_weight * side`
-        for every brick that has a valid side crop (entries set to None fall
-        back to top-only), and applies the size prior only to the top-down
-        `crops` (whose scale in mm is not distorted by side walls).
+        `side_crops` can be a single side view (one entry per brick) or a list
+        of several side views (e.g. from opposite angles). For each brick, raw
+        CNN logits of all valid (non-None) side views are averaged and fused as
+        `(1 - side_weight) * top + side_weight * side_mean` (bricks without a
+        valid side view fall back to top-only). The size prior is applied only
+        to the top-down `crops`.
         """
-        if len(crops) != len(side_crops):
-            raise ValueError(
-                f"need one side crop per brick ({len(crops)} != {len(side_crops)})"
-            )
         if not crops:
             return []
+        views = (
+            list(side_crops)
+            if side_crops and isinstance(side_crops[0], (list, tuple))
+            else [side_crops]
+        )
+        for view in views:
+            if len(view) != len(crops):
+                raise ValueError(
+                    f"need one side crop per brick ({len(crops)} != {len(view)})"
+                )
+
         fused = self.scores_raw(crops).copy()
-        valid = [(i, sc) for i, sc in enumerate(side_crops) if sc is not None]
-        if valid:
-            side_scores = self.scores_raw([sc for _, sc in valid])
-            for row, (idx, _) in enumerate(valid):
-                fused[idx] = (1.0 - side_weight) * fused[
-                    idx
-                ] + side_weight * side_scores[row]
+        valid_pairs = [
+            (i, sc) for view in views for i, sc in enumerate(view) if sc is not None
+        ]
+        if valid_pairs:
+            side_scores = self.scores_raw([sc for _, sc in valid_pairs])
+            sums = np.zeros_like(fused)
+            counts = np.zeros(len(crops), dtype=np.int32)
+            for row, (idx, _) in enumerate(valid_pairs):
+                sums[idx] += side_scores[row]
+                counts[idx] += 1
+            has_side = counts > 0
+            fused[has_side] = (1.0 - side_weight) * fused[has_side] + side_weight * (
+                sums[has_side] / counts[has_side, None]
+            )
         if self.size_prior is not None:
             fused = fused + self.size_prior.log_likelihood(crops, self.parts)
         probs = torch.from_numpy(fused).softmax(dim=1)
