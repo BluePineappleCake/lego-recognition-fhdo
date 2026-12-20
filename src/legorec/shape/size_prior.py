@@ -33,13 +33,9 @@ PX_PER_MM = 8  # same as legorec.segment.sheet.PX_PER_MM (that module needs cv2)
 # lower bound of the spread: ~5 % (1 mm at 20 mm); with few crops the
 # measured spread can be smaller by chance, and the filter would be too strict
 MIN_SD = 0.05
-# Distinctness threshold (mm) between a brick's flat (L, W) and side (L, H) pose
-POSE_DIFF_MM = 1.5
-# Empirical-Bayes prior strength (in crops) shrinking small pose clusters
-# toward the LDraw-calibrated physical dimensions and spread
-PRIOR_STRENGTH = 5.0
-# Per-axis log-distance cutoff rejecting touching-brick / gross outlier crops
-OUTLIER_LOG_DIST = 0.25
+POSE_DIFF_MM = 1.5  # minimum difference (mm) between flat and side-lying pose
+PRIOR_STRENGTH = 5.0  # weight of the LDraw estimate when a pose has few crops
+OUTLIER_LOG_DIST = 0.25  # drops gross outliers like two touching bricks
 
 # per part: median of log(long), of log(short), robust sd of each, n crops
 Row = tuple[float, float, float, float, int]
@@ -69,16 +65,12 @@ def _median_and_sd(values: np.ndarray) -> tuple[float, float]:
     return median, max(sd, MIN_SD)
 
 
-def physical_poses(
-    long_mm: float, short_mm: float, height_mm: float
-) -> list[tuple[float, float, float]]:
-    """Distinct resting poses of a part as `(floor_long, floor_short, thickness)`.
+def physical_poses(long_mm: float, short_mm: float, height_mm: float):
+    """Resting poses of a part as (floor_long, floor_short, thickness) in mm.
 
-    Every part has its flat/upright footprint `(L, W)` with thickness `H`.
-    When resting on its long side gives a meaningfully different 2D footprint
-    `sorted(L, H)` (with thickness `W`), that second pose is included too so a
-    brick lying on its side is modelled as its own mode instead of inflating
-    the spread of a single Gaussian.
+    Always includes the flat pose (L, W) with thickness H. If resting on the
+    long side gives a different footprint sorted(L, H), include that too so a
+    side-lying brick gets its own mode instead of stretching one Gaussian.
     """
     flat = (max(long_mm, short_mm), min(long_mm, short_mm), height_mm)
     side = (max(long_mm, height_mm), min(long_mm, height_mm), short_mm)
@@ -88,10 +80,8 @@ def physical_poses(
     return poses
 
 
-def _predict_pose_logs(
-    poses: list[tuple[float, float, float]], coef: np.ndarray
-) -> np.ndarray:
-    """Predicted log(long, short) in mm for each `(a, b, thickness)` pose."""
+def _predict_pose_logs(poses, coef: np.ndarray) -> np.ndarray:
+    """Predicted log(long, short) in mm for each (a, b, thickness) pose."""
     preds = np.array(
         [[coef[0] * a + coef[1] * t, coef[0] * b + coef[1] * t] for a, b, t in poses],
         dtype=np.float64,
@@ -100,15 +90,11 @@ def _predict_pose_logs(
 
 
 def _assign_to_poses(
-    dims: list,
-    poses: list[tuple[float, float, float]],
-    coef: np.ndarray,
-    cutoff_sq: float = 2.0 * OUTLIER_LOG_DIST**2,
-) -> tuple[list[list[tuple[float, float]]], list[tuple[int, float, float]]]:
-    """Assign measured `(long, short)` pairs to their nearest physical pose,
-    dropping gross outliers (e.g. touching bricks)."""
-    clusters: list[list[tuple[float, float]]] = [[] for _ in poses]
-    inliers: list[tuple[int, float, float]] = []
+    dims, poses, coef: np.ndarray, cutoff_sq=2.0 * OUTLIER_LOG_DIST**2
+):
+    """Assign measured (long, short) pairs to their nearest pose, skipping outliers."""
+    clusters = [[] for _ in poses]
+    inliers = []
     if len(dims) == 0:
         return clusters, inliers
     log_preds = _predict_pose_logs(poses, coef)
@@ -121,13 +107,8 @@ def _assign_to_poses(
     return clusters, inliers
 
 
-def _shrink_pose(
-    pts: list[tuple[float, float]],
-    pred_log: np.ndarray,
-    cal_sd: tuple[float, float],
-    prior_strength: float,
-) -> Row:
-    """Empirical-Bayes blend of observed pose crops with the calibrated prior."""
+def _shrink_pose(pts, pred_log: np.ndarray, cal_sd, prior_strength: float) -> Row:
+    """Blend measured pose crops with the LDraw estimate when n is small."""
     pl, ps = float(pred_log[0]), float(pred_log[1])
     cal_l, cal_s = cal_sd
     n = len(pts)
@@ -149,15 +130,11 @@ def _shrink_pose(
     return (ml, ms, sdl, sds, n)
 
 
-def _fit_projection_law(
-    dimensions_mm_per_part: dict[str, list],
-    nominal_mm: dict[str, tuple[float, float, float]],
-) -> tuple[np.ndarray, float, float]:
-    """Fit `measured = a * nominal + b * thickness` across all measured poses.
+def _fit_projection_law(dimensions_mm_per_part, nominal_mm):
+    """Fit measured = a * nominal + b * thickness across all measured poses.
 
-    Alternates assigning each measured crop to its nearest physical pose
-    (rejecting gross outliers such as two touching bricks) and solving least
-    squares. Returns `(coef, cal_sd_long, cal_sd_short)`.
+    Assigns each crop to its nearest pose (dropping gross outliers) and solves
+    least squares. Returns (coef, cal_sd_long, cal_sd_short).
     """
     coef = np.array([1.0, 0.15], dtype=np.float64)
     poses_by_part = {p: physical_poses(*dims) for p, dims in nominal_mm.items()}
@@ -229,14 +206,12 @@ class SizePrior:
         nominal_mm: dict[str, tuple[float, float, float]],
         prior_strength: float = PRIOR_STRENGTH,
     ) -> "SizePrior":
-        """Fit a multi-pose mixture SizePrior using LDraw CAD dimensions.
+        """Fit a flat + side-lying size prior using LDraw dimensions.
 
-        Separates flat/upright and side-lying measurements into distinct modes
-        for every part (both measured and unmeasured), calibrated by a shared
-        linear projection model `measured = a * nominal + b * thickness`.
-        Small clusters shrink toward the calibrated physical prior (Empirical
-        Bayes with weight `prior_strength`), preventing both bimodal spread
-        inflation on bricks and small-sample overfitting.
+        Separates upright and side-lying measurements into two modes per part
+        and fills unmeasured parts from the fitted linear projection law.
+        Poses with few measured crops are pulled toward the LDraw estimate so
+        small groups do not overfit.
         """
         coef, cal_sd_long, cal_sd_short = _fit_projection_law(
             dimensions_mm_per_part, nominal_mm

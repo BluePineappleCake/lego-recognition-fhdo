@@ -65,7 +65,7 @@ def single_brick_crops(images, model=None) -> tuple[list[BrickCrop], int]:
 
 
 def _border_distance(rgb: np.ndarray) -> np.ndarray:
-    """Per-pixel Lab distance from the median border colour."""
+    """Colour distance of every pixel to the median border colour (in Lab)."""
     lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
     bg = np.median(_border_pixels(lab), axis=0)
     return np.linalg.norm(lab - bg, axis=2)
@@ -75,8 +75,7 @@ def _is_background_mask(
     rgb: np.ndarray, mask: np.ndarray, thr: float = BRICK_MASK_THRESHOLD
 ) -> bool:
     """True if a YOLO mask mostly covers the image border colour or misses most
-    of the foreground (e.g. a shadow-free YOLO masking the white strip next to
-    a black brick on a white internet photo)."""
+    of the brick (happens on black bricks against white internet photos)."""
     dist = _border_distance(rgb)
     if float((dist[mask] > thr).mean()) < 0.5:
         return True
@@ -84,11 +83,9 @@ def _is_background_mask(
     return bool(fg.sum() and float((mask & fg).sum()) / float(fg.sum()) < 0.5)
 
 
-def pad_on_canvas(
-    rgb: np.ndarray,
-) -> tuple[np.ndarray, tuple[int, int, int, int, int, int]]:
-    """Scale `rgb` to `SINGLE_LONG_SIDE` and centre it on a border-coloured
-    `SINGLE_CANVAS` square. Returns `(canvas_bgr, (y0, x0, sh, sw, h, w))`."""
+def pad_on_canvas(rgb: np.ndarray):
+    """Scale rgb to SINGLE_LONG_SIDE and centre it on a border-coloured
+    SINGLE_CANVAS square. Returns (canvas_bgr, (y0, x0, sh, sw, h, w))."""
     h, w = rgb.shape[:2]
     scale = SINGLE_LONG_SIDE / max(h, w)
     small = cv2.resize(rgb, (max(1, round(w * scale)), max(1, round(h * scale))))

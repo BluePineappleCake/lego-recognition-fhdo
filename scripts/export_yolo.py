@@ -40,7 +40,6 @@ import argparse
 import csv
 import shutil
 from collections import defaultdict
-from dataclasses import dataclass, field
 from pathlib import Path
 
 import cv2
@@ -148,82 +147,6 @@ def parse_args():
     return parser.parse_args()
 
 
-def export_photo(
-    photo, split: str, fixed_dir: Path, out: Path, model: str, conf: float
-) -> tuple[bool, int, list | None] | None:
-    """Export one warped sheet photo + label file.
-
-    Returns `(is_fixed, n_bricks, review_row_or_none)`, or `None` if skipped.
-    """
-    image = cv2.imread(photo.path)
-    area = brick_area(image, PX_PER_MM) if image is not None else None
-    if area is None:
-        return None
-    h, w = area.shape[:2]
-    fixed = fixed_dir / f"{photo.group}.txt"
-    is_fixed = fixed.exists()
-    if is_fixed:  # corrected by hand: use it as it is, no review
-        polygons = [p * (w, h) for p in read_label_file(fixed)]
-    else:  # a draft of the current model
-        masks = brick_masks(area, model, conf)
-        polygons = [p for p in map(mask_to_polygon, masks) if p is not None]
-
-    cv2.imwrite(
-        str(out / "images" / split / f"{photo.group}.jpg"),
-        area,
-        [cv2.IMWRITE_JPEG_QUALITY, 95],
-    )
-    lines = [label_line(p, w, h) for p in polygons]
-    (out / "labels" / split / f"{photo.group}.txt").write_text(
-        "\n".join(lines) + ("\n" if lines else ""), encoding="utf-8"
-    )
-    big, ragged, edge = review_flags(polygons, w, h)
-    review_row = (
-        [photo.group, split, len(lines), numbers(big), numbers(ragged), numbers(edge)]
-        if not is_fixed and (big or ragged or edge or split in EVAL_SPLITS)
-        else None
-    )
-    return is_fixed, len(lines), review_row
-
-
-@dataclass
-class ExportStats:
-    """Counters and review rows collected while exporting a YOLO data set."""
-
-    counts: dict[str, list[int]] = field(
-        default_factory=lambda: defaultdict(lambda: [0, 0])
-    )
-    unverified: dict[str, int] = field(default_factory=lambda: defaultdict(int))
-    review: list[list] = field(default_factory=list)
-    skipped: list[str] = field(default_factory=list)
-    n_fixed: int = 0
-
-
-def print_summary(
-    stats: ExportStats, fingerprint: str, fixed_dir: Path, model: str, out: Path
-) -> None:
-    print(f"[split] {fingerprint}")
-    for split, (n_photos, n_bricks) in stats.counts.items():
-        print(f"[{split}] {n_photos} photos, {n_bricks} bricks")
-    print(f"[fixed] {stats.n_fixed} photos with labels corrected by hand ({fixed_dir})")
-    print(f"[draft] the other photos: drafts of {model}")
-    if stats.unverified:
-        counts_text = ", ".join(
-            f"{n} {split}" for split, n in sorted(stats.unverified.items())
-        )
-        print(
-            f"[warn] uncorrected {counts_text} photos: a YOLO model trained on this "
-            "export is measured against drafts there, not against the truth. "
-            "Correct them first (review.csv lists them first)."
-        )
-    print(f"[review] {len(stats.review)} photos to check first -> {out / 'review.csv'}")
-    if stats.skipped:
-        print(
-            f"[skip] {len(stats.skipped)} photos without 4 markers, e.g. {stats.skipped[:3]}"
-        )
-    print(f"[done] {out / 'data.yaml'}")
-
-
 def main():
     args = parse_args()
     photos = index_sheet_photos(args.photos)
@@ -233,25 +156,65 @@ def main():
     empty_export(out)
     write_data_yaml(out)  # first: an export that stops halfway can still be replaced
 
-    stats = ExportStats()
+    review, skipped, counts = [], [], defaultdict(lambda: [0, 0])
+    n_fixed, unverified = 0, defaultdict(int)  # eval split -> uncorrected photos
     for photo in photos:
-        split = split_of_group[photo.group]
-        exported = export_photo(photo, split, fixed_dir, out, args.model, args.conf)
-        if exported is None:
-            stats.skipped.append(photo.path)
+        image = cv2.imread(photo.path)
+        area = brick_area(image, PX_PER_MM) if image is not None else None
+        if area is None:
+            skipped.append(photo.path)
             continue
-        is_fixed, n_bricks, review_row = exported
-        stats.counts[split][0] += 1
-        stats.counts[split][1] += n_bricks
-        if is_fixed:
-            stats.n_fixed += 1
-        elif split in EVAL_SPLITS:
-            stats.unverified[split] += 1
-        if review_row is not None:
-            stats.review.append(review_row)
+        h, w = area.shape[:2]
+        split = split_of_group[photo.group]
+        fixed = fixed_dir / f"{photo.group}.txt"
+        if fixed.exists():  # corrected by hand: use it as it is, no review
+            polygons = [p * (w, h) for p in read_label_file(fixed)]
+            n_fixed += 1
+        else:  # a draft of the current model
+            masks = brick_masks(area, args.model, args.conf)
+            polygons = [p for p in map(mask_to_polygon, masks) if p is not None]
+            if split in EVAL_SPLITS:
+                unverified[split] += 1
 
-    write_review(out, stats.review)
-    print_summary(stats, fingerprint, fixed_dir, args.model, out)
+        cv2.imwrite(
+            str(out / "images" / split / f"{photo.group}.jpg"),
+            area,
+            [cv2.IMWRITE_JPEG_QUALITY, 95],
+        )
+        lines = [label_line(p, w, h) for p in polygons]
+        (out / "labels" / split / f"{photo.group}.txt").write_text(
+            "\n".join(lines) + ("\n" if lines else ""), encoding="utf-8"
+        )
+        counts[split][0] += 1
+        counts[split][1] += len(lines)
+
+        big, ragged, edge = review_flags(polygons, w, h)
+        if not fixed.exists() and (big or ragged or edge or split in EVAL_SPLITS):
+            review.append(
+                [photo.group, split, len(lines), numbers(big), numbers(ragged),
+                 numbers(edge)]
+            )  # fmt: skip
+
+    write_review(out, review)
+
+    print(f"[split] {fingerprint}")
+    for split, (n_photos, n_bricks) in counts.items():
+        print(f"[{split}] {n_photos} photos, {n_bricks} bricks")
+    print(f"[fixed] {n_fixed} photos with labels corrected by hand ({fixed_dir})")
+    print(f"[draft] the other photos: drafts of {args.model}")
+    if unverified:
+        counts_text = ", ".join(
+            f"{n} {split}" for split, n in sorted(unverified.items())
+        )
+        print(
+            f"[warn] uncorrected {counts_text} photos: a YOLO model trained on this "
+            "export is measured against drafts there, not against the truth. "
+            "Correct them first (review.csv lists them first)."
+        )
+    print(f"[review] {len(review)} photos to check first -> {out / 'review.csv'}")
+    if skipped:
+        print(f"[skip] {len(skipped)} photos without 4 markers, e.g. {skipped[:3]}")
+    print(f"[done] {out / 'data.yaml'}")
 
 
 if __name__ == "__main__":

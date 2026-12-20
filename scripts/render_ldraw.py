@@ -55,7 +55,6 @@ import math
 import random
 import re
 import sys
-from dataclasses import dataclass
 from pathlib import Path
 
 import bpy
@@ -504,31 +503,6 @@ def parse_args():
     return parser.parse_args(argv)
 
 
-@dataclass
-class RenderContext:
-    """Shared scene, CLI settings, colours, and manifest writer for one run."""
-
-    args: argparse.Namespace
-    root: Path
-    colours: dict[str, str]
-    out: Path
-    scene: object
-    floor_nodes: dict
-    lights: list
-    camera: object
-    writer: object
-
-
-@dataclass
-class PartTarget:
-    """Active Blender object and output folder for the part being rendered."""
-
-    part: str
-    folder: Path
-    obj: object
-    nodes: dict
-
-
 def main():
     args = parse_args()
     root = Path(args.ldraw)
@@ -558,80 +532,83 @@ def main():
         writer = csv.writer(manifest, lineterminator="\n")
         if new_manifest:
             writer.writerow(MANIFEST_HEADER)
-        ctx = RenderContext(
-            args, root, colours, out, scene, floor_nodes, lights, camera, writer
-        )
         for part_index, part in enumerate(args.parts):
-            render_part(ctx, part_index, part, manifest)
+            render_part(
+                args,
+                root,
+                colours,
+                part_index,
+                part,
+                out,
+                scene,
+                floor_nodes,
+                lights,
+                camera,
+                manifest,
+                writer,
+            )
 
 
-def _render_pose(ctx: RenderContext, target: PartTarget, pose: int, seed: int) -> None:
-    """Drop `target.obj` in one random pose/colour/floor and render its views."""
-    rng = random.Random(seed)
-    floor = randomise_light_and_floor(
-        ctx.scene, ctx.floor_nodes, ctx.lights, rng, ctx.args.floors
-    )
-    transparent = rng.random() < ctx.args.trans_share
-    choices = TRANS_COLOURS if transparent else OPAQUE_COLOURS
-    if floor == "white":  # a white brick on white paper is invisible in the render
-        choices = [c for c in choices if c != "White"]
-    colour = rng.choice(choices)
-    set_colour(target.nodes, colour_value(ctx.colours, colour), transparent, rng)
-    randomise_camera(ctx.camera, rng)
-    drop(ctx.scene, target.obj, rng, ctx.args.frames)
-
-    centre = Vector(
-        np.mean(
-            [target.obj.matrix_world @ c for c in map(Vector, target.obj.bound_box)],
-            axis=0,
-        )
-    )
-    radius = target.obj.dimensions.length / 2
-    elevation = math.radians(rng.uniform(*ctx.args.elevation))
-    azimuth = rng.uniform(0, 2 * math.pi)
-    pose_id = 3_000_000_000 + seed * 10
-    for view in range(ctx.args.views):
-        place_camera(
-            ctx.camera,
-            centre,
-            radius,
-            min(elevation + math.radians(rng.uniform(-6, 6)), math.radians(89)),
-            azimuth + math.radians(view * rng.uniform(5, 12)),
-        )
-        set_crop(ctx.scene, ctx.camera, target.obj, rng.uniform(0.04, 0.15))
-        # the same id for every view: data.renders groups the split by it
-        name = f"{target.part}_{colour}_{view}_{pose_id}.jpeg"
-        ctx.scene.render.filepath = str(target.folder / name)
-        bpy.ops.render.render(write_still=True)
-        ctx.writer.writerow(
-            [
-                f"{target.folder.name}/{name}",
-                target.part,
-                colour,
-                floor,
-                pose_id,
-                view,
-                seed,
-            ]
-        )
-    print(f"[pose] {target.part} {pose + 1}/{ctx.args.poses}: {colour}")
-
-
-def render_part(ctx: RenderContext, part_index: int, part: str, manifest) -> None:
-    vertices, triangles, description = load_ldraw(
-        ctx.root, part, hires=not ctx.args.lowres
-    )
+def render_part(
+    args,
+    root,
+    colours,
+    part_index,
+    part,
+    out,
+    scene,
+    floor_nodes,
+    lights,
+    camera,
+    manifest,
+    writer,
+):
+    vertices, triangles, description = load_ldraw(root, part, hires=not args.lowres)
     # keep the letter: 3062a and 3062b are different parts
-    folder = ctx.out / FOLDERS.get(part, f"{part} {description.lower()}")
+    folder = out / FOLDERS.get(part, f"{part} {description.lower()}")
     folder.mkdir(parents=True, exist_ok=True)
-    obj, nodes = make_part_object(vertices, triangles, part)
-    target = PartTarget(part, folder, obj, nodes)
+    obj, part_nodes = make_part_object(vertices, triangles, part)
     print(f"[part] {part} ({description}): {len(triangles)} triangles -> {folder}")
 
-    for pose in range(ctx.args.poses):
-        seed = ctx.args.seed * 1_000_000 + part_index * 10_000 + pose
-        _render_pose(ctx, target, pose, seed)
+    for pose in range(args.poses):
+        seed = args.seed * 1_000_000 + part_index * 10_000 + pose
+        rng = random.Random(seed)
+        floor = randomise_light_and_floor(scene, floor_nodes, lights, rng, args.floors)
+        transparent = rng.random() < args.trans_share
+        choices = TRANS_COLOURS if transparent else OPAQUE_COLOURS
+        if floor == "white":  # a white brick on white paper is invisible in the render
+            choices = [c for c in choices if c != "White"]
+        colour = rng.choice(choices)
+        hex_value = colour_value(colours, colour)
+        set_colour(part_nodes, hex_value, transparent, rng)
+        randomise_camera(camera, rng)
+        drop(scene, obj, rng, args.frames)
+
+        target = Vector(
+            np.mean([obj.matrix_world @ c for c in map(Vector, obj.bound_box)], axis=0)
+        )
+        radius = obj.dimensions.length / 2
+        elevation = math.radians(rng.uniform(*args.elevation))
+        azimuth = rng.uniform(0, 2 * math.pi)
+        pose_id = 3_000_000_000 + seed * 10
+        for view in range(args.views):
+            place_camera(
+                camera,
+                target,
+                radius,
+                min(elevation + math.radians(rng.uniform(-6, 6)), math.radians(89)),
+                azimuth + math.radians(view * rng.uniform(5, 12)),
+            )
+            set_crop(scene, camera, obj, rng.uniform(0.04, 0.15))
+            # the same id for every view: data.renders groups the split by it
+            name = f"{part}_{colour}_{view}_{pose_id}.jpeg"
+            scene.render.filepath = str(folder / name)
+            bpy.ops.render.render(write_still=True)
+            writer.writerow(
+                [f"{folder.name}/{name}", part, colour, floor, pose_id, view, seed]
+            )
         manifest.flush()
+        print(f"[pose] {part} {pose + 1}/{args.poses}: {colour}")
 
     bpy.data.objects.remove(obj)
 

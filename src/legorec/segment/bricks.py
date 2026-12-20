@@ -30,13 +30,6 @@ IMGSZ = 768  # as in training (1024 clips long 1x6 bricks at the P3 box limit)
 MARGIN = 25  # pixels around each brick (about 3 mm)
 INSIDE = 0.5  # a mask more than half inside a surer one is dropped
 
-# Side-view projection and mask matching (angled ~45 deg sheet photo)
-SIDE_PAD_MM = 4  # extra mm around top-down box before projecting to side photo
-SIDE_MARGIN = 0.12  # fractional patch margin left/right/bottom of projected box
-SIDE_TOP_MARGIN = 0.40  # extra upward margin so tall bricks are never clipped
-SIDE_HEIGHT_SHIFT = 0.12  # expected upward centroid shift of tall brick tops
-SIDE_Y_WEIGHT = 0.7  # down-weight vertical error when matching projected masks
-
 _models = {}  # path -> loaded YOLO model
 
 
@@ -115,20 +108,18 @@ def bricks_on_sheet(photo: np.ndarray, model=None) -> list[BrickCrop]:
     return crops
 
 
-def _project_patch_bounds(
-    crop: BrickCrop, H_inv: np.ndarray, img_shape: tuple[int, int]
-) -> tuple[int, int, int, int, float, float, float]:
-    """Project a top-down `BrickCrop` into raw angled image patch bounds.
+def _project_patch_bounds(crop: BrickCrop, H_inv: np.ndarray, img_shape):
+    """Project one top-down brick into raw angled-photo patch coordinates.
 
-    Returns `(ix0, iy0, ix1, iy1, tx, ty, span)` where `(tx, ty)` is the
-    projected brick centroid relative to the patch origin.
+    Returns (ix0, iy0, ix1, iy1, tx, ty, span) with target centre (tx, ty)
+    inside the patch.
     """
     x0_mm, _, y0_mm, _ = AREA_MM
     h_img, w_img = img_shape
     bx, by, bw, bh = crop.bbox
     ys, xs = np.nonzero(crop.mask)
     ox, oy = x0_mm * PX_PER_MM + bx, y0_mm * PX_PER_MM + by
-    pad = SIDE_PAD_MM * PX_PER_MM
+    pad = 4 * PX_PER_MM  # 4 mm around the box before projecting
 
     sheet_pts = np.array(
         [
@@ -146,21 +137,15 @@ def _project_patch_bounds(
     x_min, x_max = corners[:, 0].min(), corners[:, 0].max()
     y_min, y_max = corners[:, 1].min(), corners[:, 1].max()
     span = max(float(x_max - x_min), float(y_max - y_min), 1.0)
-    ix0 = max(0, round(x_min - SIDE_MARGIN * span))
-    ix1 = min(w_img, round(x_max + SIDE_MARGIN * span))
-    iy0 = max(0, round(y_min - SIDE_TOP_MARGIN * span))
-    iy1 = min(h_img, round(y_max + SIDE_MARGIN * span))
+    ix0 = max(0, round(x_min - 0.12 * span))
+    ix1 = min(w_img, round(x_max + 0.12 * span))
+    iy0 = max(0, round(y_min - 0.40 * span))  # taller bricks stick out upwards
+    iy1 = min(h_img, round(y_max + 0.12 * span))
     return ix0, iy0, ix1, iy1, float(target[0] - ix0), float(target[1] - iy0), span
 
 
-def _closest_mask(
-    result,
-    place: tuple[int, int, int, int, int, int],
-    tx: float,
-    ty: float,
-    span: float,
-) -> np.ndarray | None:
-    """Pick the YOLO mask whose centroid lies closest to the projected target."""
+def _closest_mask(result, place, tx: float, ty: float, span: float):
+    """Pick the YOLO mask closest to the projected brick centre."""
     if result.masks is None or not len(result.masks):
         return None
     cy0, cx0, sh, sw, ph, pw = place
@@ -173,7 +158,8 @@ def _closest_mask(
         if not m.any():
             continue
         my, mx = np.nonzero(m)
-        dy = SIDE_Y_WEIGHT * (my.mean() - (ty - SIDE_HEIGHT_SHIFT * span))
+        # tall bricks sit slightly above their base on the sheet
+        dy = 0.7 * (my.mean() - (ty - 0.12 * span))
         dist = float(np.hypot(mx.mean() - tx, dy))
         if dist < best_dist:
             best_dist, chosen = dist, m

@@ -52,9 +52,26 @@ def test_a_piece_inside_a_surer_brick_is_dropped():
     assert kept[0] is whole
 
 
-def test_side_brick_crops_projects_matches_and_falls_back(monkeypatch):
-    import types
+def _fake_yolo_result(mask_arrays):
+    """Minimal stand-in for an Ultralytics predict() result with .masks.data."""
+    from types import SimpleNamespace
 
+    tensors = [
+        SimpleNamespace(cpu=lambda a=arr: SimpleNamespace(numpy=lambda a=a: a))
+        for arr in mask_arrays
+    ]
+    if not tensors:
+        return SimpleNamespace(masks=None)
+
+    class _Masks(list):
+        @property
+        def data(self):
+            return self
+
+    return SimpleNamespace(masks=_Masks(tensors))
+
+
+def test_side_brick_crops_projects_matches_and_falls_back(monkeypatch):
     import cv2
 
     from legorec.segment.bricks import side_brick_crops
@@ -64,9 +81,8 @@ def test_side_brick_crops_projects_matches_and_falls_back(monkeypatch):
         bricks, "brick_masks", lambda area, model=None: _red_pixels(area)
     )
     top_crops = bricks_on_sheet(top_sheet)
-    assert len(top_crops) == 2
 
-    # Mild perspective tilt as a synthetic angled side view
+    # slight perspective tilt as a synthetic angled photo
     h, w = top_sheet.shape[:2]
     src = np.float32([[0, 0], [w, 0], [w, h], [0, h]])
     dst = np.float32([[40, 20], [w - 40, 30], [w - 10, h - 10], [10, h - 20]])
@@ -77,59 +93,35 @@ def test_side_brick_crops_projects_matches_and_falls_back(monkeypatch):
         borderValue=(255, 255, 255),
     )
 
-    class _FakeTensor:
-        def __init__(self, arr):
-            self._arr = arr
+    def fake_predict(canvases, **kwargs):
+        results = []
+        for bgr in canvases:
+            red = ((bgr[..., 2] > 150) & (bgr[..., 0] < 100)).astype(np.float32)
+            decoy = np.zeros_like(red)
+            decoy[5:20, 5:20] = 1.0  # corner decoy must lose to projected red brick
+            results.append(_fake_yolo_result([decoy, red]))
+        return results
 
-        def cpu(self):
-            return self
+    from types import SimpleNamespace
 
-        def numpy(self):
-            return self._arr
-
-    class _FakeMasks:
-        def __init__(self, data):
-            self.data = data
-
-        def __len__(self):
-            return len(self.data)
-
-    class _FakeYOLO:
-        def __init__(self, return_masks: bool):
-            self.return_masks = return_masks
-
-        def predict(self, canvases, **kwargs):
-            out = []
-            for bgr in canvases:
-                if not self.return_masks:
-                    out.append(types.SimpleNamespace(masks=None))
-                    continue
-                # Two candidate masks: the true red brick + a decoy in the corner
-                red = (bgr[..., 2] > 150) & (bgr[..., 0] < 100)
-                decoy = np.zeros_like(red)
-                decoy[5:20, 5:20] = True
-                data = [
-                    _FakeTensor(decoy.astype(np.float32)),
-                    _FakeTensor(red.astype(np.float32)),
-                ]
-                out.append(types.SimpleNamespace(masks=_FakeMasks(data)))
-            return out
-
-    # 1. Selects the projected red brick mask over the decoy
-    monkeypatch.setattr(bricks, "load_yolo", lambda model=None: _FakeYOLO(True))
+    monkeypatch.setattr(
+        bricks, "load_yolo", lambda model=None: SimpleNamespace(predict=fake_predict)
+    )
     side_crops = side_brick_crops(side_sheet, top_crops)
     assert len(side_crops) == 2
-    for sc in side_crops:
-        assert sc.image.shape[:2] == sc.mask.shape and sc.mask.any()
-        # Mean RGB inside mask must be red (brick), not white paper decoy
-        assert sc.image[sc.mask][:, 0].mean() > 150
+    assert all(c.mask.any() and c.image[c.mask][:, 0].mean() > 150 for c in side_crops)
 
-    # 2. Falls back cleanly to brick_mask when YOLO returns no masks
-    monkeypatch.setattr(bricks, "load_yolo", lambda model=None: _FakeYOLO(False))
-    fallback_crops = side_brick_crops(side_sheet, top_crops)
-    assert len(fallback_crops) == 2 and all(c.mask.any() for c in fallback_crops)
+    # no YOLO masks -> brick_mask fallback still finds the brick
+    monkeypatch.setattr(
+        bricks,
+        "load_yolo",
+        lambda model=None: SimpleNamespace(
+            predict=lambda cs, **kw: [_fake_yolo_result([]) for _ in cs]
+        ),
+    )
+    fallback = side_brick_crops(side_sheet, top_crops)
+    assert len(fallback) == 2 and all(c.mask.any() for c in fallback)
 
-    # 3. Empty top_crops -> empty list; missing markers -> clear ValueError
     assert side_brick_crops(side_sheet, []) == []
     with pytest.raises(ValueError, match="3 ArUco markers"):
         side_brick_crops(np.full((300, 300, 3), 255, np.uint8), top_crops)
