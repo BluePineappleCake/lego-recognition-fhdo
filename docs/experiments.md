@@ -159,9 +159,10 @@ bricks are found by YOLO only.
 - [ ] A new photo session as a frozen test (2026-11-21).
 - [ ] YOLO vs `find_bricks` on photos with touching bricks and piles
       (2026-11-20). `find_bricks` is in the Git tag `v1-legacy`.
-- [ ] Retrain the 41-part Stage 1 shape CNN on crops cut by the new
-      shadow-free `clean162_base` YOLO to close the −5.8 pp mask-mismatch gap
-      (2026-12-19).
+- [ ] Retrain the 41-part Stage 1 shape CNN without letting `clean162_base`
+      mask out black bricks on white `internet_photos` backgrounds (keep
+      `brick_mask` or a white-background-safe mask for training crops,
+      2026-12-20).
 - [ ] Correct the remaining uncorrected val / test sheet photos in CVAT
       (`cvat_A`, 42 photos, done on 2026-12-18; `cvat_B`, 41 photos, still
       open).
@@ -324,16 +325,44 @@ to **3/4** (`clean162_base`: `4073` `7.6×7.4 mm` 100 %, `6215` `26.5×18.9 mm`
 90–99 %, `3023` `17.4×9.9 mm` 62 %, `3062b` `10.4×9.4 mm` 77 %) and **4/4**
 (`clean162_aug` on the bright 3-marker pair).
 
+**Result 4: Retraining the 41-part shape CNN on `clean162_base` crops (`eg5qmg6p`, seed 0 — negative result):**
+
+To test whether retraining the CNN on `clean162_base` crops closes the gap on
+the 54 old test photos, we rebuilt all 9 training caches with `clean162_base`
+(`yolo01872d`) and trained `configs/shape_stage1.yaml` (seed 0, `eg5qmg6p`):
+
+- On the 54 own test photos *without* `SizePrior`, `eg5qmg6p` improves over all
+  3 old-mask Stage 1 seeds (`top1` **0.602** vs. 0.571 mean; `photo_top1`
+  **0.778** vs. 0.698), confirming the mask-mismatch recovery.
+- *With* `SizePrior`, `eg5qmg6p` stays at **0.643** (`photo_top1` 0.759 vs.
+  `89lln462` 0.667 / 0.741). Exactly **26 of 61 errors (43 %) are purely
+  one-directional `brick → plate`** (`26` brick→plate, `0` plate→brick;
+  e.g. `3004 → 3023`: 10, `3003 → 3022`: 8): without shadows, same-footprint
+  bricks and plates are physically indistinguishable from straight above.
+- Surprisingly, `internet/val` dropped **93.7 % → 91.1 %** (`macro_f1`
+  `0.934 → 0.913`) and `internet_renders/test` dropped **91.0 % → 88.6 %**,
+  even though YOLO fallback rate on `internet_photos` fell from 24 % to 10.4 %.
+  Visual inspection of the cached crops revealed why: because `clean162_base`
+  was trained aggressively to reject dark shadows on coloured sheets, on unseen
+  white-background `internet_photos` it occasionally misclassifies **black
+  bricks themselves as cast shadows** and masks only the adjacent white border
+  strip instead of falling back to `brick_mask`.
+- We therefore stopped after seed 0, kept `models/shape.pt` on **`89lln462`**,
+  and leave `clean162_base` strictly for sheet photos.
+
 **Conclusion:**
 
 - Hand-correcting all 162 train photos yields a dramatically better,
   shadow-free, lighting-robust YOLO-seg model (`0.837` test Mask mAP50-95,
   0 FP), which is now `models/bricks_yolo.pt` alongside the refitted
   `data/reference/part_sizes.csv`.
-- Next required step to restore and surpass single-view accuracy on the 54 test
-  photos: **retrain the 41-part Stage 1 shape CNN** on training crops cut by
-  `clean162_base` so train and test masks match again, and collect a small
-  multi-view (`--side`) validation set to quantify 2-view Brick-vs-Plate gains.
+- Shadow-free top-down masks expose a physical limit of single top-down photos
+  (same-footprint brick vs. plate = 26/26 one-directional errors once the
+  fragile shadow-width shortcut is gone), which directly motivates the new
+  `--side` 2-view mode and a dedicated multi-view validation set.
+- Do not use `clean162_base` blindly as the single-brick masker for
+  white-background `internet_photos` (it clips black bricks as shadows);
+  `models/shape.pt` stays on `89lln462`.
 
 ## 2026-12-19: Stage 1 class expansion (19 → 41 parts) and LDraw size prior
 
