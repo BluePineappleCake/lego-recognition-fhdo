@@ -28,16 +28,17 @@ Unknown term? See [How to read this log](#how-to-read-this-log).
 
 ## Where we stand
 
-State after the entry of 2026-12-20. Please update this section when you add
-an entry.
+State after the entry of 2026-12-20 (2). Please update this section when you
+add an entry.
 
-Since 2026-11-21 `main` only keeps the way the team's model is trained
-(`shape_internet_own`). Runs with Kaggle renders, the size feature, without
-contrast stretch or with `brick_mask` training images need the code of the
-Git tag `v1-legacy`; their configs and `data/splits/renders.csv` are there
-too. The same holds for the colour-threshold finder `find_bricks` and the
-evaluation on the hand-checked crops (`eval_own.py --source crops`): the
-bricks are found by YOLO only.
+Since 2026-11-21 `main` only keeps the team's training pipeline (now
+`shape_stage1`, 41 parts; `shape_internet_own` stays as the 19-part baseline
+config). Runs with Kaggle renders, the size feature, without contrast stretch
+or with `brick_mask` training images need the code of the Git tag `v1-legacy`;
+their configs and `data/splits/renders.csv` are there too. The same holds for
+the colour-threshold finder `find_bricks` and the evaluation on the
+hand-checked crops (`eval_own.py --source crops`): the bricks are found by YOLO
+only.
 
 **What we know**
 
@@ -116,62 +117,56 @@ bricks are found by YOLO only.
     sharing the exact same footprint, while the 9 new basic bricks/plates cause
     0/513 false positives. Default model since 2026-12-19: `89lln462` (best
     Stage 1 seed on `internet/val`, 41 parts).
-17. Hand-correcting all 136 remaining YOLO `train` photos in CVAT (162/162
-    shadow-free train labels, median −12.9 % extra shadow removed beyond
-    automatic chroma trimming) and retraining `yolo26n-seg` from scratch
+17. All 136 remaining YOLO `train` photos were corrected by hand in CVAT
+    (162/162 shadow-free train labels, median −12.9 % extra shadow removed
+    beyond automatic chroma trimming). Retraining `yolo26n-seg` from scratch
     (`clean162_base`, 150 epochs, `imgsz=768`, `cos_lr=True`, `flipud=0.5`,
-    validated strictly on the 14 hand-corrected val photos) lifts unseen
-    `cvat_A` test Mask mAP50-95 from **0.634 → 0.837 (+20.3 pp)**, Median IoU
-    from **0.830 → 0.925**, and Recall@0.90 from **28 % → 73 %** with **0
-    false positives**. On live desk-lamp photos under new lighting, physical
-    mm measurements match true LEGO CAD sizes and recognition improves from
-    1/4 to 3–4/4. On the 54 old single-view test photos, pairing this cleaner
-    YOLO with the *unretrained* CNN drops per-brick top-1 (0.821 → 0.651 on
-    41 parts; 0.862 → 0.741 on 19 parts) for two diagnosed reasons: −5.8 pp
-    train/test mask mismatch (CNN trained on old shadow-filled YOLO crops)
-    and removal of the old `SizePrior` shadow-width shortcut that previously
-    separated bricks from same-footprint plates only inside the same lighting
-    session. Added 3-marker corner homography fallback (`sheet.py`) and
-    optional 2-view fusion (`find_and_name(..., side_photo=...)`, `--side`).
-18. Adding a background-mask guard in `legorec.segment.single` (`MASK_VERSION = 2`,
-    `_is_background_mask`: rejects YOLO masks where <50 % of masked pixels differ
-    from border colour or where <50 % of obvious foreground pixels are covered,
-    falling back to `brick_mask`) fixes `clean162_base` clipping black bricks on
-    white-background `internet_photos` (177/1,565 broken masks caught on val).
-    Retraining `configs/shape_stage1.yaml` (3 seeds: `cpdo6z5r`, `vjrecgoe`,
-    `empgx48p`) on guarded `m2` `clean162_base` masks recovers `internet/val`
-    to **93.6 %** top-1 (`[93.3, 93.7]`, **97.9 %** capture top-1, **0.927**
-    macro-F1 vs. 90.4 % for old-mask seeds and 91.8 % for unguarded `eg5qmg6p`
-    on `m2` crops, McNemar p < 0.001 / p ≤ 0.027 on images), lifts the 54 own
-    test photos on `clean162_base` from **0.571 → 0.618** raw CNN (+4.7 pp,
-    zero overlap) and **0.651 → 0.700** (`[0.673, 0.737]`, +4.9 pp, zero
-    overlap) with `SizePrior`, and reaches **4/4** in 2-view mode on the bright
-    3-marker desk-lamp pair (`cpdo6z5r` and `empgx48p`). Default model since
-    2026-12-20: **`cpdo6z5r`** (best `m2` seed by `internet/val` macro-F1:
-    `0.9290`, 93.7 % top-1; 0.737 top-1 with unimodal `SizePrior`).
-19. Replacing the unimodal Gaussian in `SizePrior` with a **multi-pose
-    LDraw-calibrated mixture** (`SizePrior.fit_multipose()`, uniform
-    `logsumexp` over flat `(L, W)` and side-lying `(L, H)` poses with
-    Empirical-Bayes shrinkage `PRIOR_STRENGTH = 5` and automatic touching-brick
-    outlier rejection) eliminates both bimodal spread inflation on bricks (e.g.
-    `3004` `sd_short` `0.118 → 0.053/0.060`, `3062b` `sd_long`
-    `0.223 → 0.057/0.050`) and missing side/edge modes. With zero CNN
-    retraining, this lifts `val` (3-seed `m2`) from **0.690 → 0.755** top-1
-    (`macro-F1` **0.588 → 0.713**) and held-out `test` (54 photos, 171 bricks)
-    from **0.700 → 0.774** top-1 (**+7.4 pp**), **0.766 → 0.852** `photo_top1`
-    (**+8.6 pp**), and **0.483 → 0.612** `macro-F1` (**+12.9 pp**), cutting
-    false positives into new Stage-1 classes in half (`44 → 21`). Default
-    `cpdo6z5r` reaches **0.789** top-1 / **0.959** top-3 / **0.852**
-    `photo_top1` on shadow-free single-view test photos and **4/4** in 2-view
-    mode on the bright 3-marker desk pair (`3062b` confidence `86 % → 93 %`).
+    selected on the 14 hand-corrected val photos) lifts unseen `cvat_A` test
+    Mask mAP50-95 from 0.634 to 0.837 (+20.3 pp), median IoU from 0.830 to
+    0.925, and Recall@0.90 from 28 % to 73 % with 0 false positives. On desk
+    photos under different lighting, measured sizes match real LEGO dimensions
+    and recognition improves from 1/4 to 3–4/4. On the 54 old single-view test
+    photos, using this YOLO with the *old* CNN drops per-brick top-1 (0.821 to
+    0.651 on 41 parts; 0.862 to 0.741 on 19 parts) because of mask mismatch
+    (−5.8 pp) and because the old `SizePrior` had been using cast-shadow width
+    to separate bricks from plates within the same lighting session. Also added
+    3-marker corner homography fallback (`sheet.py`) and optional 2-view fusion
+    (`find_and_name(..., side_photo=...)`, `--side`).
+18. A background-mask check in `legorec.segment.single` (`MASK_VERSION = 2`,
+    `_is_background_mask`: falls back to `brick_mask` when a YOLO mask mostly
+    covers border colour or misses >50 % of the brick) fixes `clean162_base`
+    clipping black bricks on white `internet_photos` (177/1,565 broken masks
+    caught on val). Retraining `configs/shape_stage1.yaml` (3 seeds: `cpdo6z5r`,
+    `vjrecgoe`, `empgx48p`) on guarded `m2` masks restores `internet/val` to
+    93.6 % top-1 (`[93.3, 93.7]`, 97.9 % capture, 0.927 macro-F1 vs. 90.4 % for
+    old-mask seeds and 91.8 % for unguarded `eg5qmg6p` on `m2` crops, McNemar
+    p < 0.001 / p ≤ 0.027 on images), lifts the 54 own test photos on
+    `clean162_base` from 0.571 to 0.618 raw CNN (+4.7 pp) and from 0.651 to
+    0.700 (`[0.673, 0.737]`, +4.9 pp) with `SizePrior`, and hits 4/4 in 2-view
+    mode on the bright 3-marker desk pair (`cpdo6z5r` and `empgx48p`). Default
+    model since 2026-12-20: `cpdo6z5r` (best `m2` seed by `internet/val`
+    macro-F1: 0.9290, 93.7 % top-1).
+19. Replacing the single Gaussian per part in `SizePrior` with two LDraw-based
+    resting poses (flat `(L, W)` and side-lying `(L, H)` in
+    `SizePrior.fit_multipose()`, uniform `logsumexp`, small clusters pulled
+    toward the LDraw estimate with `PRIOR_STRENGTH = 5`, touching-brick
+    outliers dropped) fixes the wide spreads on bricks (`3004` `sd_short`
+    0.118 → 0.053/0.060, `3062b` `sd_long` 0.223 → 0.057/0.050) and covers
+    side-lying bricks and edge-on plates. Without retraining the CNN, `val`
+    (3-seed `m2`) rises from 0.690 to 0.755 top-1 (macro-F1 0.588 → 0.713) and
+    `test` (54 photos, 171 bricks) rises from 0.700 to 0.774 top-1 (+7.4 pp),
+    0.766 to 0.852 `photo_top1` (+8.6 pp), and 0.483 to 0.612 macro-F1
+    (+12.9 pp), halving false positives into the 22 new Stage 1 classes
+    (44 → 21). Default `cpdo6z5r` reaches 0.789 top-1 / 0.959 top-3 / 0.852
+    `photo_top1` on shadow-free single-view test photos and 4/4 in 2-view mode
+    on the bright 3-marker desk pair (`3062b` confidence 86 % → 93 %).
 
 **Open**
 
-- [ ] Seeds 0–3 for contrast stretch on the current code. Contrast stretch:
-      seeds 0–2 done on 2026-11-18 (2).
 - [x] Seeds 0–3 for baseline and size feature on the current code
       (2026-11-11).
-- [ ] Seeds 0–3 for contrast stretch on the current code.
+- [x] Contrast stretch seeds 0–2 (2026-11-18 (2); contrast stretch is default
+      since `v1-legacy`).
 - [ ] Sync the offline runs of 2026-11-11 to W&B.
 - [ ] Fill in the missing numbers (tbd): real photos on 2026-11-05, run
       `lydt7czi` on 2026-10-29.
@@ -186,16 +181,19 @@ bricks are found by YOLO only.
 - [x] Class list renders ∪ internet (18 parts), see 2026-11-19.
       → `shape_internet_own`, 19 parts (2026-11-21).
 - [x] Seeds 1 and 2 for `shape_internet_own` (2026-11-21).
-- [ ] YOLO on light bricks on a light page (16 % of the internet photos without
-      a YOLO mask), then remove `brick_mask` (2026-11-21).
-- [ ] Brick vs plate: photos at ~45° or the shadow width (2026-11-21).
+- [ ] YOLO on light bricks on a light page (now 22 % fallback on
+      `internet_photos` with `m2`), then remove `brick_mask`.
+- [ ] Brick vs plate: estimate 3D brick height from the `--side` photo
+      (`solvePnP`) and collect a small 2-view val set (~15–20 pairs) to test
+      it (`--side` logit fusion implemented on 2026-12-19; shadow width
+      discarded).
 - [ ] A new photo session as a frozen test (2026-11-21).
-- [ ] YOLO vs `find_bricks` on photos with touching bricks and piles
-      (2026-11-20). `find_bricks` is in the Git tag `v1-legacy`.
+- [ ] Train and evaluate YOLO on photos with touching bricks and piles
+      (synthetic copy-paste + real pile photos).
 - [x] Retrain the 41-part Stage 1 shape CNN without letting `clean162_base`
       mask out black bricks on white `internet_photos` backgrounds (`MASK_VERSION = 2`
-      background-mask guard in `single.py` + 3-seed retrain `cpdo6z5r`,
-      `vjrecgoe`, `empgx48p`, 2026-12-20).
+      in `single.py` + 3-seed retrain `cpdo6z5r`, `vjrecgoe`, `empgx48p`,
+      2026-12-20).
 - [ ] Correct the remaining uncorrected val / test sheet photos in CVAT
       (`cvat_A`, 42 photos, done on 2026-12-18; `cvat_B`, 41 photos, still
       open).
@@ -205,7 +203,8 @@ bricks are found by YOLO only.
 - [x] Switch `models/shape.pt` to Stage 1 (`89lln462` on 2026-12-19; updated
       to `m2`-retrained `cpdo6z5r` on 2026-12-20); Stage 2 still open.
 - [ ] Sync the offline Stage 1 runs (`2oa5uies`, `89lln462`, `taz9jv2r`,
-      `eg5qmg6p`, `cpdo6z5r`, `vjrecgoe`, `empgx48p`) to W&B.
+      `eg5qmg6p`, `cpdo6z5r`, `vjrecgoe`, `empgx48p`) to W&B and tag
+      `cpdo6z5r` as `shape-cnn:default`.
 - [ ] Shadows: `brick_mask` counts the shadow as brick. Fix it, then check on
       renders that nothing gets worse (`scripts/check_preprocess.py`, removed
       on 2026-11-21, in the Git history). Partly done: training images now
@@ -218,9 +217,9 @@ bricks are found by YOLO only.
       `size: 128`.
 - [ ] Calibrate the confidences (temperature scaling on val) before using them
       to flag unsure bricks.
-- [ ] Store `PREPROCESS_VERSION` in the checkpoints and warn on a mismatch.
-      Partly done: new checkpoints store `"format": 2`, and older ones of
-      another kind are refused (`check_supported` in `model.py`).
+- [x] Store `PREPROCESS_VERSION` in the checkpoints and warn on a mismatch
+      (`preprocess` field saved in `save_checkpoint` and checked with a warning
+      in `ShapeClassifier`, PR #69).
 
 ## How to read this log
 
@@ -266,45 +265,43 @@ Code versions in the column *Code*:
 | mask2-pad-grey | numpy images (sheet crops, and with `mask: yolo` the training images) get exactly PIL's grey values instead of values up to 1 lower ([#36](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/36)). Caches are rebuilt; no run with it yet. |
 | one way | same `PREPROCESS_VERSION`: only the way of `shape_internet_own` is left (Kaggle renders, size feature, `contrast: none`, `brick_mask` training images and their settings removed; tag `v1-legacy`). The scores of `ok1tq8ks` are unchanged, bit for bit (9 sheet crops, 4 internet photos). A new run with the same seed is not bit-identical to before: the removed size-noise step drew random numbers. Cache names changed, caches are rebuilt. |
 | yolo only |  the colour-threshold finder (`find_bricks`, `--method threshold`, `--source threshold`) and the hand-checked crops (`--source crops`, `data/raw/own_crops`) are gone (tag `v1-legacy`); `eval_own.py` only evaluates the whole pipeline on the sheet photos. `export_yolo.py` drafts labels with YOLO instead of `find_bricks`. Results of `ok1tq8ks` unchanged (0.830 top-1 on test with the size prior). |
-| structure | current code: `legorec.pipeline`, `ShapeClassifier` only takes BrickCrops (`legorec.shape.classifier`), training split into `training.py` / `training_data.py`; no change in behaviour (scores of `ok1tq8ks` bit for bit the same, same cache files). |
+| structure | `legorec.pipeline`, `ShapeClassifier` only takes BrickCrops (`legorec.shape.classifier`), training split into `training.py` / `training_data.py`; no change in behaviour (scores of `ok1tq8ks` bit for bit the same, same cache files). |
+| stage1 + 768 | `IMGSZ = 768` in YOLO (`bricks.py`, [#68](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/68)), colour pipeline wired in ([#70](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/70)), 41-part Stage 1 config and LDraw size prior ([#71](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/71)). |
+| clean162 + m2 | 162/162 hand-corrected YOLO train labels, 3-marker fallback, `--side` 2-view fusion ([#72](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/72)), `MASK_VERSION = 2` background-mask check in `single.py` ([#73](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/73)), multi-pose `SizePrior.fit_multipose()` replacing `fill_from_nominal()` ([#74](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/74), [#75](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/75)). Current code. |
 
 ## 2026-12-20 (2): Multi-pose LDraw-calibrated `SizePrior`
 
-**Question:** Inspecting `data/reference/part_sizes.csv` after switching to
-shadow-free `clean162_base` masks revealed a strong multimodal distribution on
-bricks and edge-standing plates: bricks rest either flat `(L, W)` or on their
-long side `(L, H)` (e.g. `3003` at `18.0 × 17.4 mm` and `17.8 × 13.7 mm`;
-`3004` at `17.9 × 9.6 mm` and `17.7 × 12.8 mm`; `3062b` at `9.4 × 9.0 mm` and
-`12.5 × 9.1 mm`). Fitting a single unimodal Gaussian per part inflated `sd` up
-to `0.168–0.223` (penalising bricks by `−0.6` to `−1.2` log-likelihood via
-`−log(sd)` at identical measurements), placed medians in no-man's-land (`3009`
-`12.8 mm`, `3062b` `11.0 mm`), and missed secondary resting modes altogether
-(causing `3003 → 3004`, `3002 → 3622`, and edge-on plates leaking into tiles).
-How much does modelling each part's distinct physical resting poses as a
-calibrated mixture recover — without retraining the CNN?
+**Question:** Looking at `data/reference/part_sizes.csv` after switching to
+shadow-free `clean162_base` masks showed that bricks and edge-standing plates
+each have two clusters: flat `(L, W)` and side-lying `(L, H)` (e.g. `3003` at
+`18.0 × 17.4 mm` and `17.8 × 13.7 mm`; `3004` at `17.9 × 9.6 mm` and
+`17.7 × 12.8 mm`; `3062b` at `9.4 × 9.0 mm` and `12.5 × 9.1 mm`). Fitting one
+Gaussian per part stretched `sd` up to `0.168–0.223` (penalising bricks by
+`−0.6` to `−1.2` log-likelihood through `−log(sd)` at the same measurement),
+put medians between the two modes (`3009` `12.8 mm`, `3062b` `11.0 mm`), and
+missed side/edge poses (causing `3003 → 3004`, `3002 → 3622`, and edge-on
+plates leaking into tiles). How much do we recover by modelling flat and
+side-lying poses as a two-mode mixture without retraining the CNN?
 
 **Setup:**
 
 - **Code (`src/legorec/shape/size_prior.py`, `scripts/size_check.py`):**
-  - Added `physical_poses(L, W, H)` generating each part's flat `(L, W)` pose
-    and (when distinct by `> 1.5 mm`) its side-lying `(max(L, H), min(L, H))`
-    pose.
-  - Added `SizePrior.fit_multipose(dimensions_mm_per_part, nominal_mm)`:
-    iteratively fits a shared 2-parameter projection law
-    (`measured = 1.0223 * nominal + 0.1427 * thickness` on `train`, rejecting
-    touching-brick outliers with log-distance `> 0.25`, leaving 490/505
-    inliers with calibrated RMSE `sd_long = 0.046 → 0.050`, `sd_short = 0.071`
-    instead of the old `0.138`), assigns train crops to their nearest physical
-    pose, and shrinks small clusters toward the calibrated physical prior
-    (Empirical Bayes, `PRIOR_STRENGTH = 5.0`). All 41 parts (19 measured +
-    22 unmeasured `n = 0`) receive both poses symmetrically.
-  - Updated `SizePrior.save()` / `load()` to store one CSV row per pose using
-    the existing 8-column schema (`82` rows in `data/reference/part_sizes.csv`),
-    and `log_likelihood()` to evaluate a uniform `logsumexp` mixture across a
-    part's poses (reducing identically to a single 2D Gaussian when `K = 1`).
-  - Design choices (Empirical-Bayes shrinkage + uniform `logsumexp`) were
-    selected strictly on `sheets.csv` `train` (fit) and `val` (27 photos,
-    87 crops), never tuning on `test`.
+  - Added `physical_poses(L, W, H)` for the flat `(L, W)` pose and, when
+    different by `> 1.5 mm`, the side-lying `(max(L, H), min(L, H))` pose.
+  - Added `SizePrior.fit_multipose(dimensions_mm_per_part, nominal_mm)`: fits a
+    shared linear law (`measured = 1.0223 * nominal + 0.1427 * thickness` on
+    `train`, dropping touching-brick outliers with log-distance `> 0.25`,
+    leaving 490/505 inliers with calibrated RMSE `sd_long = 0.046 → 0.050`,
+    `sd_short = 0.071` instead of `0.138`), assigns train crops to their
+    nearest pose, and pulls small clusters toward the LDraw estimate
+    (`PRIOR_STRENGTH = 5.0`). All 41 parts (19 measured + 22 unmeasured
+    `n = 0`) get both poses.
+  - `SizePrior.save()` / `load()` keep the existing 8-column CSV schema with
+    one row per pose (`82` rows in `data/reference/part_sizes.csv`), and
+    `log_likelihood()` takes a uniform `logsumexp` over a part's poses (same as
+    a single 2D normal when `K = 1`).
+  - All design choices were picked on `sheets.csv` `train` (fit) and `val`
+    (27 photos, 87 crops), never on `test`.
 
 **Result 1: Held-out `val` (27 photos, 87 crops, 3-seed `m2` mean):**
 
@@ -312,42 +309,40 @@ calibrated mixture recover — without retraining the CNN?
 |---|---:|---:|---:|
 | None (raw CNN) | 0.625 | 0.753 | 0.549 |
 | Old unimodal `part_sizes.csv` | 0.690 | 0.827 | 0.588 |
-| Pure physics multipose (`logsumexp`, calibrated RMSE) | 0.743 | 0.840 | 0.686 |
-| **Empirical-Bayes multipose (`m0 = 5`, adopted)** | **0.755** | **0.864** | **0.713** |
+| Pure LDraw multipose (`logsumexp`, calibrated RMSE) | 0.743 | 0.840 | 0.686 |
+| **Shrunk multipose (`PRIOR_STRENGTH = 5`, adopted)** | **0.755** | **0.864** | **0.713** |
 
-**Result 2: Held-out `test` (54 photos, 171 bricks, `clean162_base`, zero CNN retraining):**
+**Result 2: Held-out `test` (54 photos, 171 bricks, `clean162_base`, no CNN retraining):**
 
 | Run | Seed | Unimodal `top1` / `photo` / `mF1` | **Multipose `top1` / `top3` / `photo` / `mF1`** | Delta `top1` / `photo` / `mF1` |
 |---|---:|---:|---:|---:|
 | **`cpdo6z5r`** *(default)* | 0 | 0.737 / 0.778 / 0.520 | **0.789 / 0.959 / 0.852 / 0.594** | **+5.2 / +7.4 / +7.4 pp** |
 | `vjrecgoe` | 1 | 0.673 / 0.741 / 0.459 | **0.778 / 0.953 / 0.833 / 0.664** | **+10.5 / +9.2 / +20.5 pp** |
 | `empgx48p` | 2 | 0.690 / 0.778 / 0.469 | **0.754 / 0.953 / 0.870 / 0.577** | **+6.4 / +9.2 / +10.8 pp** |
-| ***`m2` 3-seed mean*** | ***0–2*** | ***0.700 / 0.766 / 0.483*** | ***0.774 / 0.955 / 0.852 / 0.612*** | ***+7.4 / +8.6 / +12.9 pp*** |
+| *`m2` 3-seed mean* | *0–2* | *0.700 / 0.766 / 0.483* | ***0.774 / 0.955 / 0.852 / 0.612*** | ***+7.4 / +8.6 / +12.9 pp*** |
 | *Old-mask 3-seed mean* | *0–2* | *0.651 / 0.741 / 0.458* | *0.743 / 0.959 / 0.858 / 0.578* | *+9.2 / +11.7 / +12.0 pp* |
 
-- Across the 513 crops of the 3 `m2` seeds, total errors drop from **154 → 116
-  (−25 %)**. False positives into the 22 new Stage-1 classes are cut in half
-  (**44 → 21**, −52 %). Huge per-part gains match the exact bimodal parts:
-  `3002` `0.64 → 0.82`, `3003` `0.41 → 0.53`, `3004` `0.55 → 0.63`, `3009`
-  `0.00 → 0.22`, `3623` `0.67 → 0.97`, `3666` `0.67 → 1.00`, `3710`
-  `0.63 → 1.00`, `6215` `0.68 → 0.96`.
-- Remaining error breakdown (116 errors across 513 crops): **61/116 (53 %)** are
-  now pure upright same-footprint brick vs. plate (`55` brick→plate, `6`
-  plate→brick); outside same-footprint brick vs. plate the 3-seed `m2` mean is
-  **458/513 (89.3 %)**.
-- **Live desk-lamp 2-view pairs (`cpdo6z5r`):** bright 3-marker pair remains
-  **4/4** (`4073` 100 %, `6215` 89 %, `3023` 48 %, `3062b` 93 %, up from 86 %);
-  dark pair remains **3/4**.
+- Across the 513 crops of the 3 `m2` seeds, total errors drop from 154 to 116
+  (−25 %). False positives into the 22 new Stage 1 classes are cut in half
+  (44 → 21, −52 %). Per-part gains match the bimodal parts: `3002`
+  0.64 → 0.82, `3003` 0.41 → 0.53, `3004` 0.55 → 0.63, `3009` 0.00 → 0.22,
+  `3623` 0.67 → 0.97, `3666` 0.67 → 1.00, `3710` 0.63 → 1.00, `6215`
+  0.68 → 0.96.
+- Remaining errors (116 of 513 crops): 61/116 (53 %) are upright
+  same-footprint brick vs. plate (`55` brick→plate, `6` plate→brick). Outside
+  those pairs, the 3-seed `m2` mean is 458/513 (89.3 %).
+- Desk 2-view pairs (`cpdo6z5r`): bright 3-marker pair stays at 4/4 (`4073`
+  100 %, `6215` 89 %, `3023` 48 %, `3062b` 93 %, up from 86 %); dark pair stays
+  at 3/4.
 
 **Conclusion:**
 
-- Modelling flat and side-lying physical poses with Empirical-Bayes shrinkage
-  delivers **+7.4 pp** top-1, **+8.6 pp** `photo_top1`, and **+12.9 pp**
-  macro-F1 on unseen shadow-free test photos with zero CNN retraining, and
-  brings single-view top-3 to **95.5–95.9 %**.
-- Over half of all remaining single-view errors (53 %) are now physically
-  indistinguishable upright brick vs. plate pairs — making physical 3D height
-  estimation from `--side` (`solvePnP`) the clear next bottleneck.
+- Splitting flat and side-lying poses adds +7.4 pp top-1, +8.6 pp `photo_top1`,
+  and +12.9 pp macro-F1 on unseen shadow-free test photos without retraining
+  the CNN, and lifts single-view top-3 to 95.5–95.9 %.
+- More than half of the remaining single-view errors (53 %) are upright brick
+  vs. plate pairs, so measuring 3D height from `--side` (`solvePnP`) is the
+  main next step.
 
 ## 2026-12-20: Background-mask guard in `single.py` and clean 3-seed Stage 1 retrain
 
