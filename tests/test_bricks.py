@@ -78,6 +78,19 @@ def test_thin_border_sliver_is_filtered_out():
     assert bricks._is_large_enough(brick)
 
 
+def test_closest_mask_drops_detached_sliver():
+    mask = np.zeros((40, 40), np.float32)
+    mask[10:25, 10:25] = 1.0  # main brick
+    mask[35:38, 35:38] = 1.0  # detached bleed-over fragment
+    res = _fake_yolo_result([mask])
+
+    chosen = bricks._closest_mask(res, (0, 0, 40, 40, 40, 40), 17.0, 17.0, 20.0)
+
+    assert chosen is not None
+    assert chosen[10:25, 10:25].all()
+    assert not chosen[35:38, 35:38].any()
+
+
 def _fake_yolo_result(mask_arrays):
     """Minimal stand-in for an Ultralytics predict() result with .masks.data."""
     from types import SimpleNamespace

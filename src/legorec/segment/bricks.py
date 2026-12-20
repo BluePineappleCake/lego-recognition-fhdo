@@ -188,6 +188,7 @@ def _closest_mask(result, place, tx: float, ty: float, span: float):
         ).astype(bool)
         if not m.any():
             continue
+        m = _largest_component(m)
         my, mx = np.nonzero(m)
         # tall bricks sit slightly above their base on the sheet
         dy = 0.7 * (my.mean() - (ty - 0.12 * span))
