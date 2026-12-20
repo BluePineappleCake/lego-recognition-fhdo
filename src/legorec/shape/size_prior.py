@@ -191,31 +191,6 @@ def _fit_projection_law(
     return coef, sd_long, sd_short
 
 
-def _fit_linear_size(
-    x_long: np.ndarray, x_short: np.ndarray, y_long: np.ndarray, y_short: np.ndarray
-) -> np.ndarray:
-    """Solve `y = a * nominal + b * height` jointly across long and short sides."""
-    coef, *_ = np.linalg.lstsq(
-        np.vstack([x_long, x_short]), np.concatenate([y_long, y_short]), rcond=None
-    )
-    return coef
-
-
-def _loo_calibration_rmse(
-    x_long: np.ndarray, x_short: np.ndarray, y_long: np.ndarray, y_short: np.ndarray
-) -> tuple[float, float]:
-    """Leave-one-part-out log RMSE of the shared linear size calibration."""
-    loo_l, loo_s = [], []
-    for i in range(len(y_long)):
-        keep = [j for j in range(len(y_long)) if j != i]
-        c_i = _fit_linear_size(x_long[keep], x_short[keep], y_long[keep], y_short[keep])
-        loo_l.append(np.log(max(float(x_long[i] @ c_i), 1.0)) - np.log(y_long[i]))
-        loo_s.append(np.log(max(float(x_short[i] @ c_i), 1.0)) - np.log(y_short[i]))
-    return float(np.sqrt(np.mean(np.square(loo_l)))), float(
-        np.sqrt(np.mean(np.square(loo_s)))
-    )
-
-
 @dataclass
 class SizePrior:
     sizes: dict[str, Row]
@@ -287,49 +262,6 @@ class SizePrior:
         for part, row in fallback.sizes.items():
             poses_out[part] = [row]
         return cls(sizes={}, poses=poses_out)
-
-    def fill_from_nominal(
-        self, nominal_mm: dict[str, tuple[float, float, float]]
-    ) -> "SizePrior":
-        """Fill unmeasured parts from nominal CAD sizes `(long, short, height)` in mm.
-
-        Fits `measured = a * nominal + b * height` on measured parts (`n > 0`)
-        and adds unmeasured parts (`n = 0`) with conservative log-space spreads
-        combining mean empirical spread with leave-one-part-out RMSE.
-        """
-        measured = [
-            p for p, row in sorted(self.sizes.items()) if row[4] > 0 and p in nominal_mm
-        ]
-        if len(measured) < 2:
-            raise ValueError(
-                "need at least 2 measured parts in nominal_mm to calibrate size prior"
-            )
-
-        x_long = np.array([[nominal_mm[p][0], nominal_mm[p][2]] for p in measured])
-        x_short = np.array([[nominal_mm[p][1], nominal_mm[p][2]] for p in measured])
-        y_long = np.array([np.exp(self.sizes[p][0]) for p in measured])
-        y_short = np.array([np.exp(self.sizes[p][1]) for p in measured])
-        coef = _fit_linear_size(x_long, x_short, y_long, y_short)
-        cal_l, cal_s = _loo_calibration_rmse(x_long, x_short, y_long, y_short)
-
-        emp_l = float(np.mean([self.sizes[p][2] for p in measured]))
-        emp_s = float(np.mean([self.sizes[p][3] for p in measured]))
-        sd_long = max(MIN_SD, float(np.hypot(emp_l, cal_l)))
-        sd_short = max(MIN_SD, float(np.hypot(emp_s, cal_s)))
-
-        filled = dict(self.sizes)
-        for part, (nom_l, nom_s, nom_h) in sorted(nominal_mm.items()):
-            if part not in filled:
-                pl = max(float(coef[0] * nom_l + coef[1] * nom_h), 1.0)
-                ps = max(float(coef[0] * nom_s + coef[1] * nom_h), 1.0)
-                filled[part] = (
-                    float(np.log(pl)),
-                    float(np.log(ps)),
-                    sd_long,
-                    sd_short,
-                    0,
-                )
-        return SizePrior(filled, px_per_mm=self.px_per_mm, path=self.path)
 
     @classmethod
     def load(cls, path=TABLE) -> "SizePrior":

@@ -40,6 +40,7 @@ import argparse
 import csv
 import shutil
 from collections import defaultdict
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import cv2
@@ -185,34 +186,41 @@ def export_photo(
     return is_fixed, len(lines), review_row
 
 
+@dataclass
+class ExportStats:
+    """Counters and review rows collected while exporting a YOLO data set."""
+
+    counts: dict[str, list[int]] = field(
+        default_factory=lambda: defaultdict(lambda: [0, 0])
+    )
+    unverified: dict[str, int] = field(default_factory=lambda: defaultdict(int))
+    review: list[list] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)
+    n_fixed: int = 0
+
+
 def print_summary(
-    fingerprint: str,
-    counts,
-    n_fixed: int,
-    fixed_dir: Path,
-    model: str,
-    unverified,
-    review: list,
-    skipped: list,
-    out: Path,
+    stats: ExportStats, fingerprint: str, fixed_dir: Path, model: str, out: Path
 ) -> None:
     print(f"[split] {fingerprint}")
-    for split, (n_photos, n_bricks) in counts.items():
+    for split, (n_photos, n_bricks) in stats.counts.items():
         print(f"[{split}] {n_photos} photos, {n_bricks} bricks")
-    print(f"[fixed] {n_fixed} photos with labels corrected by hand ({fixed_dir})")
+    print(f"[fixed] {stats.n_fixed} photos with labels corrected by hand ({fixed_dir})")
     print(f"[draft] the other photos: drafts of {model}")
-    if unverified:
+    if stats.unverified:
         counts_text = ", ".join(
-            f"{n} {split}" for split, n in sorted(unverified.items())
+            f"{n} {split}" for split, n in sorted(stats.unverified.items())
         )
         print(
             f"[warn] uncorrected {counts_text} photos: a YOLO model trained on this "
             "export is measured against drafts there, not against the truth. "
             "Correct them first (review.csv lists them first)."
         )
-    print(f"[review] {len(review)} photos to check first -> {out / 'review.csv'}")
-    if skipped:
-        print(f"[skip] {len(skipped)} photos without 4 markers, e.g. {skipped[:3]}")
+    print(f"[review] {len(stats.review)} photos to check first -> {out / 'review.csv'}")
+    if stats.skipped:
+        print(
+            f"[skip] {len(stats.skipped)} photos without 4 markers, e.g. {stats.skipped[:3]}"
+        )
     print(f"[done] {out / 'data.yaml'}")
 
 
@@ -225,36 +233,25 @@ def main():
     empty_export(out)
     write_data_yaml(out)  # first: an export that stops halfway can still be replaced
 
-    review, skipped, counts = [], [], defaultdict(lambda: [0, 0])
-    n_fixed, unverified = 0, defaultdict(int)  # eval split -> uncorrected photos
+    stats = ExportStats()
     for photo in photos:
         split = split_of_group[photo.group]
         exported = export_photo(photo, split, fixed_dir, out, args.model, args.conf)
         if exported is None:
-            skipped.append(photo.path)
+            stats.skipped.append(photo.path)
             continue
         is_fixed, n_bricks, review_row = exported
-        counts[split][0] += 1
-        counts[split][1] += n_bricks
+        stats.counts[split][0] += 1
+        stats.counts[split][1] += n_bricks
         if is_fixed:
-            n_fixed += 1
+            stats.n_fixed += 1
         elif split in EVAL_SPLITS:
-            unverified[split] += 1
+            stats.unverified[split] += 1
         if review_row is not None:
-            review.append(review_row)
+            stats.review.append(review_row)
 
-    write_review(out, review)
-    print_summary(
-        fingerprint,
-        counts,
-        n_fixed,
-        fixed_dir,
-        args.model,
-        unverified,
-        review,
-        skipped,
-        out,
-    )
+    write_review(out, stats.review)
+    print_summary(stats, fingerprint, fixed_dir, args.model, out)
 
 
 if __name__ == "__main__":

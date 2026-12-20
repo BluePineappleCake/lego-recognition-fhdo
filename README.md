@@ -420,18 +420,19 @@ All files, by pipeline step:
 | `src/legorec/pipeline.py` | `find_and_name(photo)`: the whole pipeline on one sheet photo |
 | `src/legorec/types.py` | `BrickCrop`, the data passed from one step to the next |
 | **Finding the bricks** | |
-| `src/legorec/segment/sheet.py` | finds the 4 ArUco markers, warps the brick area flat (`brick_area`) |
-| `src/legorec/segment/bricks.py` | `bricks_on_sheet(photo)`: one `BrickCrop` per brick, found by YOLO-seg |
-| `src/legorec/segment/single.py` | the same for images with one brick each (training images): YOLO, `brick_mask` as fallback |
+| `src/legorec/segment/sheet.py` | finds the ArUco markers (4-marker centre or 3-marker corner fallback), warps the brick area flat (`brick_area`) |
+| `src/legorec/segment/bricks.py` | `bricks_on_sheet(photo)` and `side_brick_crops(side, top)`: one `BrickCrop` per brick via YOLO-seg |
+| `src/legorec/segment/single.py` | the same for images with one brick each (training images): YOLO with background-mask guard, `brick_mask` as fallback |
 | `src/legorec/segment/labels.py` | YOLO label files (one class "brick"), for training YOLO |
 | **Naming the part** | |
 | `src/legorec/shape/preprocess.py` | one `BrickCrop` → 96 × 96 grey image (the same code for training and use) |
 | `src/legorec/shape/model.py` | the CNN and its checkpoint files |
-| `src/legorec/shape/classifier.py` | `ShapeClassifier`: a trained CNN used on new crops, with the size prior |
-| `src/legorec/shape/size_prior.py` | the size prior: how well the measured size in mm fits each part |
+| `src/legorec/shape/classifier.py` | `ShapeClassifier`: a trained CNN used on new crops (single- and 2-view), with the size prior |
+| `src/legorec/shape/size_prior.py` | multi-pose LDraw-calibrated size prior (flat + side-lying mm) |
 | **Training** | |
 | `src/legorec/data/splits.py` | train / val / test files in `data/splits/`, the same for the whole team |
 | `src/legorec/data/renders.py`, `internet.py`, `sheets.py` | the data sources: index, split, sessions |
+| `src/legorec/data/ldraw.py` | shared LDraw `.dat` mesh and nominal CAD size loader |
 | `src/legorec/shape/training_data.py` | the training sources (`train_on`), preprocessed and cached |
 | `src/legorec/shape/training.py` | `TrainConfig` (all settings), one training epoch, evaluation |
 | `src/legorec/shape/augment.py`, `batches.py` | random rotation, zoom and lighting per batch; batches on the GPU |

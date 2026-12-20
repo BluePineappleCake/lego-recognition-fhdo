@@ -30,6 +30,13 @@ IMGSZ = 768  # as in training (1024 clips long 1x6 bricks at the P3 box limit)
 MARGIN = 25  # pixels around each brick (about 3 mm)
 INSIDE = 0.5  # a mask more than half inside a surer one is dropped
 
+# Side-view projection and mask matching (angled ~45 deg sheet photo)
+SIDE_PAD_MM = 4  # extra mm around top-down box before projecting to side photo
+SIDE_MARGIN = 0.12  # fractional patch margin left/right/bottom of projected box
+SIDE_TOP_MARGIN = 0.40  # extra upward margin so tall bricks are never clipped
+SIDE_HEIGHT_SHIFT = 0.12  # expected upward centroid shift of tall brick tops
+SIDE_Y_WEIGHT = 0.7  # down-weight vertical error when matching projected masks
+
 _models = {}  # path -> loaded YOLO model
 
 
@@ -121,7 +128,7 @@ def _project_patch_bounds(
     bx, by, bw, bh = crop.bbox
     ys, xs = np.nonzero(crop.mask)
     ox, oy = x0_mm * PX_PER_MM + bx, y0_mm * PX_PER_MM + by
-    pad = 4 * PX_PER_MM
+    pad = SIDE_PAD_MM * PX_PER_MM
 
     sheet_pts = np.array(
         [
@@ -139,14 +146,10 @@ def _project_patch_bounds(
     x_min, x_max = corners[:, 0].min(), corners[:, 0].max()
     y_min, y_max = corners[:, 1].min(), corners[:, 1].max()
     span = max(float(x_max - x_min), float(y_max - y_min), 1.0)
-    ix0, ix1 = (
-        max(0, round(x_min - 0.12 * span)),
-        min(w_img, round(x_max + 0.12 * span)),
-    )
-    iy0, iy1 = (
-        max(0, round(y_min - 0.40 * span)),
-        min(h_img, round(y_max + 0.12 * span)),
-    )
+    ix0 = max(0, round(x_min - SIDE_MARGIN * span))
+    ix1 = min(w_img, round(x_max + SIDE_MARGIN * span))
+    iy0 = max(0, round(y_min - SIDE_TOP_MARGIN * span))
+    iy1 = min(h_img, round(y_max + SIDE_MARGIN * span))
     return ix0, iy0, ix1, iy1, float(target[0] - ix0), float(target[1] - iy0), span
 
 
@@ -170,7 +173,8 @@ def _closest_mask(
         if not m.any():
             continue
         my, mx = np.nonzero(m)
-        dist = float(np.hypot(mx.mean() - tx, 0.7 * (my.mean() - (ty - 0.12 * span))))
+        dy = SIDE_Y_WEIGHT * (my.mean() - (ty - SIDE_HEIGHT_SHIFT * span))
+        dist = float(np.hypot(mx.mean() - tx, dy))
         if dist < best_dist:
             best_dist, chosen = dist, m
     return chosen
