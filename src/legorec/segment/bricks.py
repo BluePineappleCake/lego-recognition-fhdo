@@ -29,6 +29,10 @@ from legorec.types import BrickCrop
 IMGSZ = 768  # as in training (1024 clips long 1x6 bricks at the P3 box limit)
 MARGIN = 25  # pixels around each brick (about 3 mm)
 INSIDE = 0.5  # a mask more than half inside a surer one is dropped
+MIN_SHORT_MM = 3.5  # drops thin border slivers on warped/curved sheets
+# quality gate for angled side masks: drop merged or wrong-neighbour masks
+MAX_SIDE_DIST = 0.35  # max centre offset relative to projected patch span
+SIDE_AREA_RANGE = (0.35, 4.0)  # min/max ratio of side mask area to projected footprint
 
 _models = {}  # path -> loaded YOLO model
 
@@ -56,6 +60,24 @@ def brick_model_id(model=None) -> str:
     return hashlib.md5(path.read_bytes()).hexdigest()[:6]
 
 
+def _is_large_enough(mask: np.ndarray) -> bool:
+    """True if the mask's rotated short side is at least MIN_SHORT_MM."""
+    pts = cv2.findNonZero(mask.astype(np.uint8))
+    if pts is None:
+        return False
+    _, (w, h), _ = cv2.minAreaRect(pts)
+    return min(w, h) / PX_PER_MM >= MIN_SHORT_MM
+
+
+def _largest_component(mask: np.ndarray) -> np.ndarray:
+    """Keep only the largest connected region after trimming overlaps."""
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8))
+    if n <= 2:
+        return mask
+    best = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    return labels == best
+
+
 def brick_masks(area: np.ndarray, model=None, conf: float = 0.25) -> list[np.ndarray]:
     """Warped brick area (BGR) -> one boolean mask (area size) per brick."""
     result = load_yolo(model).predict(
@@ -64,19 +86,31 @@ def brick_masks(area: np.ndarray, model=None, conf: float = 0.25) -> list[np.nda
     if result.masks is None:
         return []
     masks = result.masks.data.cpu().numpy().astype(bool)
-    return drop_inside(list(masks), result.boxes.conf.cpu().numpy())
+    kept = drop_inside(list(masks), result.boxes.conf.cpu().numpy())
+    return [m for m in kept if _is_large_enough(m)]
 
 
 def drop_inside(masks: list[np.ndarray], confidences) -> list[np.ndarray]:
-    """Surest mask first; drop a mask that lies more than INSIDE in a surer one.
+    """Surest mask first; drop masks mostly inside surer ones and trim overlaps.
 
-    The model sometimes adds a piece of a long brick (1x6) as a second brick.
+    Keeps each pixel assigned to at most one brick (the surest one) and drops
+    detached slivers left behind after trimming.
     """
+    if not masks:
+        return []
     kept = []
+    claimed = np.zeros_like(masks[0], dtype=bool)
     for i in np.argsort(-np.asarray(confidences)):
-        mask = masks[i]
-        if all((mask & other).sum() <= INSIDE * mask.sum() for other in kept):
-            kept.append(mask)
+        mask = _largest_component(masks[i])
+        area = int(mask.sum())
+        if not area or (mask & claimed).sum() > INSIDE * area:
+            continue
+        if (mask & claimed).any():
+            mask = _largest_component(mask & ~claimed)
+            if not mask.any():
+                continue
+        claimed |= mask
+        kept.append(mask)
     return kept
 
 
@@ -157,6 +191,7 @@ def _closest_mask(result, place, tx: float, ty: float, span: float):
         ).astype(bool)
         if not m.any():
             continue
+        m = _largest_component(m)
         my, mx = np.nonzero(m)
         # tall bricks sit slightly above their base on the sheet
         dy = 0.7 * (my.mean() - (ty - 0.12 * span))
@@ -166,15 +201,63 @@ def _closest_mask(result, place, tx: float, ty: float, span: float):
     return chosen
 
 
+def _good_side_mask(
+    mask: np.ndarray,
+    top_crop: BrickCrop,
+    H_inv: np.ndarray,
+    ix0: int,
+    iy0: int,
+    tx: float,
+    ty: float,
+    span: float,
+) -> bool:
+    """True if an angled side mask cleanly matches the projected top brick.
+
+    Rejects masks that touch the patch edge (merged with a neighbour or clipped
+    at the frame border), sit far from the projected centre, or have a wildly
+    different area from the projected footprint.
+    """
+    if not mask.any():
+        return False
+    if mask[0, :].any() or mask[-1, :].any() or mask[:, 0].any() or mask[:, -1].any():
+        return False
+    my, mx = np.nonzero(mask)
+    dy = 0.7 * (my.mean() - (ty - 0.12 * span))
+    if float(np.hypot(mx.mean() - tx, dy)) / span > MAX_SIDE_DIST:
+        return False
+
+    x0_mm, _, y0_mm, _ = AREA_MM
+    bx, by, _, _ = top_crop.bbox
+    to_sheet = np.array(
+        [[1, 0, x0_mm * PX_PER_MM + bx], [0, 1, y0_mm * PX_PER_MM + by], [0, 0, 1]],
+        dtype=np.float64,
+    )
+    to_patch = np.array([[1, 0, -ix0], [0, 1, -iy0], [0, 0, 1]], dtype=np.float64)
+    ph, pw = mask.shape
+    proj = cv2.warpPerspective(
+        top_crop.mask.astype(np.uint8),
+        to_patch @ H_inv @ to_sheet,
+        (pw, ph),
+        flags=cv2.INTER_NEAREST,
+    )
+    proj_area = int(proj.sum())
+    if not proj_area:
+        return False
+    ratio = float(mask.sum()) / proj_area
+    return SIDE_AREA_RANGE[0] <= ratio <= SIDE_AREA_RANGE[1]
+
+
 def side_brick_crops(
     side_photo: np.ndarray, top_crops: list[BrickCrop], model=None
-) -> list[BrickCrop]:
+) -> list[BrickCrop | None]:
     """Project each top-down BrickCrop into an undistorted angled sheet photo.
 
     Uses the ArUco homography of `side_photo` to locate each brick from
     `top_crops` in the raw (unwarped) angled photo so tall bricks are not
     stretched by perspective warping, then segments the target brick inside its
-    local patch with YOLO (falling back to brick_mask if needed).
+    local patch with YOLO (falling back to brick_mask if needed). Returns None
+    for bricks whose side mask fails the quality gate (merged, clipped, or
+    occluded), so callers can fall back to the top view for those bricks.
     """
     from legorec.segment.single import (
         SINGLE_CANVAS,
@@ -209,6 +292,9 @@ def side_brick_crops(
         )[0]
         mask = _closest_mask(result, place, tx, ty, span)
         if mask is None:
-            mask = brick_mask(patch_rgb)
+            mask = _largest_component(brick_mask(patch_rgb))
+        if not _good_side_mask(mask, tc, H_inv, ix0, iy0, tx, ty, span):
+            crops.append(None)
+            continue
         crops.append(BrickCrop(patch_rgb, mask, (ix0, iy0, ix1 - ix0, iy1 - iy0)))
     return crops

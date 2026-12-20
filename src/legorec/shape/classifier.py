@@ -118,14 +118,15 @@ class ShapeClassifier:
     def predict_multiview(
         self,
         crops: list[BrickCrop],
-        side_crops: list[BrickCrop],
+        side_crops: list[BrickCrop | None],
         side_weight: float = 0.5,
     ) -> list[tuple[str, float]]:
         """Combine top-down crops with matched angled-view crops of the same bricks.
 
         Fuses raw CNN logits as `(1 - side_weight) * top + side_weight * side`
-        and applies the size prior only to the top-down `crops` (whose scale in
-        mm is not distorted by side walls).
+        for every brick that has a valid side crop (entries set to None fall
+        back to top-only), and applies the size prior only to the top-down
+        `crops` (whose scale in mm is not distorted by side walls).
         """
         if len(crops) != len(side_crops):
             raise ValueError(
@@ -133,9 +134,14 @@ class ShapeClassifier:
             )
         if not crops:
             return []
-        fused = (1.0 - side_weight) * self.scores_raw(
-            crops
-        ) + side_weight * self.scores_raw(side_crops)
+        fused = self.scores_raw(crops).copy()
+        valid = [(i, sc) for i, sc in enumerate(side_crops) if sc is not None]
+        if valid:
+            side_scores = self.scores_raw([sc for _, sc in valid])
+            for row, (idx, _) in enumerate(valid):
+                fused[idx] = (1.0 - side_weight) * fused[
+                    idx
+                ] + side_weight * side_scores[row]
         if self.size_prior is not None:
             fused = fused + self.size_prior.log_likelihood(crops, self.parts)
         probs = torch.from_numpy(fused).softmax(dim=1)

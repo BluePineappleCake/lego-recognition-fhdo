@@ -52,6 +52,82 @@ def test_a_piece_inside_a_surer_brick_is_dropped():
     assert kept[0] is whole
 
 
+def test_overlapping_masks_become_exclusive_and_drop_slivers():
+    sure = np.zeros((20, 20), bool)
+    sure[2:14, 2:10] = True  # 12x8 brick
+    neighbour = np.zeros((20, 20), bool)
+    neighbour[4:12, 8:18] = True  # overlaps sure on columns 8..9 (16/80 < 0.5)
+    neighbour[6:8, 1:2] = True  # detached 2-px sliver on the far side of sure
+
+    kept = drop_inside([neighbour, sure], [0.7, 0.95])
+
+    assert len(kept) == 2
+    assert kept[0] is sure
+    assert not (kept[0] & kept[1]).any()  # strictly exclusive
+    assert kept[1][4:12, 10:18].all()
+    assert not kept[1][6:8, 1:2].any()  # detached sliver dropped
+
+
+def test_thin_border_sliver_is_filtered_out():
+    sliver = np.zeros((100, 100), bool)
+    sliver[10:24, 10:55] = True  # 14 px = 1.75 mm < MIN_SHORT_MM (3.5 mm)
+    brick = np.zeros((100, 100), bool)
+    brick[20:60, 20:80] = True  # 40 px = 5.0 mm >= MIN_SHORT_MM
+
+    assert not bricks._is_large_enough(sliver)
+    assert bricks._is_large_enough(brick)
+
+
+def test_closest_mask_drops_detached_sliver():
+    mask = np.zeros((40, 40), np.float32)
+    mask[10:25, 10:25] = 1.0  # main brick
+    mask[35:38, 35:38] = 1.0  # detached bleed-over fragment
+    res = _fake_yolo_result([mask])
+
+    chosen = bricks._closest_mask(res, (0, 0, 40, 40, 40, 40), 17.0, 17.0, 20.0)
+
+    assert chosen is not None
+    assert chosen[10:25, 10:25].all()
+    assert not chosen[35:38, 35:38].any()
+
+
+def test_side_mask_quality_gate_rejects_clipped_and_oversized():
+    from legorec.segment.sheet import AREA_MM, PX_PER_MM
+    from legorec.types import BrickCrop
+
+    top_mask = np.zeros((40, 40), bool)
+    top_mask[10:30, 10:30] = True  # 20x20 brick
+    top_crop = BrickCrop(np.zeros((40, 40, 3), np.uint8), top_mask, (100, 100, 40, 40))
+    x0_mm, _, y0_mm, _ = AREA_MM
+    ox, oy = x0_mm * PX_PER_MM + 100, y0_mm * PX_PER_MM + 100
+    H_inv = np.eye(3, dtype=np.float64)
+    ix0, iy0 = ox - 20, oy - 20
+
+    # clean centered 22x22 side mask -> passes
+    good = np.zeros((80, 80), bool)
+    good[29:51, 29:51] = True
+    assert bricks._good_side_mask(good, top_crop, H_inv, ix0, iy0, 40.0, 40.0, 40.0)
+
+    # touches patch edge (merged with neighbour) -> rejected
+    clipped = good.copy()
+    clipped[29:51, 0:51] = True
+    assert not bricks._good_side_mask(
+        clipped, top_crop, H_inv, ix0, iy0, 40.0, 40.0, 40.0
+    )
+
+    # oversized wrong neighbour (> 4x projected area) -> rejected
+    huge = np.zeros((80, 80), bool)
+    huge[5:75, 5:75] = True
+    assert not bricks._good_side_mask(huge, top_crop, H_inv, ix0, iy0, 40.0, 40.0, 40.0)
+
+    # far from projected centre -> rejected
+    shifted = np.zeros((80, 80), bool)
+    shifted[55:75, 55:75] = True
+    assert not bricks._good_side_mask(
+        shifted, top_crop, H_inv, ix0, iy0, 40.0, 40.0, 40.0
+    )
+
+
 def _fake_yolo_result(mask_arrays):
     """Minimal stand-in for an Ultralytics predict() result with .masks.data."""
     from types import SimpleNamespace
