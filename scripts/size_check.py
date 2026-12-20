@@ -129,8 +129,6 @@ def main():
     }
     for part in sorted(part for part, dims in mm.items() if not dims):
         print(f"[skip] {part}: no brick found on its train photos, no row")
-    prior = SizePrior.fit(mm)
-
     if args.ldraw is not None:
         photos_dir = internet_dir() / "photos"
         internet_parts = (
@@ -138,17 +136,20 @@ def main():
             if photos_dir.is_dir()
             else set()
         )
-        all_parts = sorted(set(prior.sizes) | internet_parts)
+        all_parts = sorted({p for p, d in mm.items() if d} | internet_parts)
         nominal = {p: ldraw_nominal_mm(p, args.ldraw) for p in all_parts}
-        prior = prior.fill_from_nominal(nominal)
+        prior = SizePrior.fit_multipose(mm, nominal)
+    else:
+        prior = SizePrior.fit(mm)
 
     prior.save()
     print(f"{'part':8}{'n':>5}{'long':>8}{'short':>8}   sd long / short")
-    for part, (log_long, log_short, sd_long, sd_short, n) in prior.sizes.items():
-        print(
-            f"{part:8}{n:>5}{np.exp(log_long):>8.1f}{np.exp(log_short):>8.1f}"
-            f"   {sd_long:.3f} / {sd_short:.3f}"
-        )
+    for part, modes in prior.poses.items():
+        for log_long, log_short, sd_long, sd_short, n in modes:
+            print(
+                f"{part:8}{n:>5}{np.exp(log_long):>8.1f}{np.exp(log_short):>8.1f}"
+                f"   {sd_long:.3f} / {sd_short:.3f}"
+            )
     print(f"[done] -> {TABLE}, commit it")
 
 
