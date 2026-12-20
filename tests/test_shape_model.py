@@ -179,3 +179,49 @@ def test_size_prior_fill_from_nominal_keeps_measured_and_calibrates_new(tmp_path
     loaded = SizePrior.load(table)
     ll = loaded.log_likelihood([_rectangle_crop(33.9, 33.9)], ["3031", "3069b", "3023"])
     assert ll[0, 0] > ll[0, 1] and ll[0, 0] > ll[0, 2]
+
+
+def test_size_prior_fit_multipose_separates_flat_and_side_poses(tmp_path):
+    from legorec.shape.size_prior import SizePrior
+
+    # Synthetic law: measured = 1.0 * nominal + 0.2 * thickness
+    # 3004 brick 1x2 (16 x 8 x 11.2): flat ~18.2 x 10.2, side ~17.6 x 12.8
+    # 3023 plate 1x2 (16 x 8 x 4.8):  flat ~17.0 x 9.0,  edge ~17.6 x 6.4
+    # Include a touching-brick outlier on 3004 that must be rejected.
+    rng = np.random.default_rng(7)
+    mm = {
+        "3004": (
+            list(zip(rng.normal(18.2, 0.3, 15), rng.normal(10.2, 0.3, 15)))
+            + list(zip(rng.normal(17.6, 0.3, 15), rng.normal(12.8, 0.3, 15)))
+            + [(38.0, 26.0)]  # touching-brick outlier
+        ),
+        "3023": list(zip(rng.normal(17.0, 0.3, 20), rng.normal(9.0, 0.2, 20))),
+    }
+    nominal = {
+        "3004": (16.0, 8.0, 11.2),
+        "3023": (16.0, 8.0, 4.8),
+        "3040b": (16.0, 8.0, 11.2),  # unmeasured slope -> 2 calibrated poses, n=0
+    }
+    prior = SizePrior.fit_multipose(mm, nominal)
+
+    # Both brick poses are separated with tight spread (not one inflated sd > 0.11)
+    assert len(prior.poses["3004"]) == 2
+    assert sum(row[4] for row in prior.poses["3004"]) == 30  # outlier rejected
+    assert all(row[3] < 0.08 for row in prior.poses["3004"])
+    # Unmeasured part receives both calibrated poses with n = 0
+    assert len(prior.poses["3040b"]) == 2
+    assert all(row[4] == 0 for row in prior.poses["3040b"])
+
+    # Round-trip through CSV preserves multiple rows per part
+    table = tmp_path / "part_sizes.csv"
+    prior.save(table)
+    loaded = SizePrior.load(table)
+    assert len(loaded.poses["3004"]) == 2
+    assert loaded.poses["3004"][0][4] == 15 and loaded.poses["3004"][1][4] == 15
+
+    # Side-lying 1x2 brick (17.6 x 12.8) strongly favours 3004 over 3023;
+    # flat 1x2 brick (18.0 x 10.0) is no longer unfairly crushed by inflated sd
+    crops = [_rectangle_crop(17.6, 12.8), _rectangle_crop(18.0, 10.0)]
+    ll = loaded.log_likelihood(crops, ["3004", "3023"])
+    assert ll[0, 0] > ll[0, 1] + 5.0
+    assert ll[1, 0] > ll[1, 1]

@@ -10,6 +10,7 @@ Unknown term? See [How to read this log](#how-to-read-this-log).
 
 **Contents:** [Where we stand](#where-we-stand) ·
 [How to read this log](#how-to-read-this-log) ·
+[2026-12-20 (2)](#2026-12-20-2-multi-pose-ldraw-calibrated-sizeprior) ·
 [2026-12-20](#2026-12-20-background-mask-guard-in-singlepy-and-clean-3-seed-stage-1-retrain) ·
 [2026-12-19 (2)](#2026-12-19-2-all-162-hand-corrected-yolo-train-labels-3-marker-homography-and-2-view-fusion) ·
 [2026-12-19](#2026-12-19-stage-1-class-expansion-19--41-parts-and-ldraw-size-prior) ·
@@ -147,8 +148,22 @@ bricks are found by YOLO only.
     overlap) with `SizePrior`, and reaches **4/4** in 2-view mode on the bright
     3-marker desk-lamp pair (`cpdo6z5r` and `empgx48p`). Default model since
     2026-12-20: **`cpdo6z5r`** (best `m2` seed by `internet/val` macro-F1:
-    `0.9290`, 93.7 % top-1; 0.737 top-1 with `SizePrior` on own test, where
-    23/45 remaining errors are same-footprint brick vs. plate).
+    `0.9290`, 93.7 % top-1; 0.737 top-1 with unimodal `SizePrior`).
+19. Replacing the unimodal Gaussian in `SizePrior` with a **multi-pose
+    LDraw-calibrated mixture** (`SizePrior.fit_multipose()`, uniform
+    `logsumexp` over flat `(L, W)` and side-lying `(L, H)` poses with
+    Empirical-Bayes shrinkage `PRIOR_STRENGTH = 5` and automatic touching-brick
+    outlier rejection) eliminates both bimodal spread inflation on bricks (e.g.
+    `3004` `sd_short` `0.118 → 0.053/0.060`, `3062b` `sd_long`
+    `0.223 → 0.057/0.050`) and missing side/edge modes. With zero CNN
+    retraining, this lifts `val` (3-seed `m2`) from **0.690 → 0.755** top-1
+    (`macro-F1` **0.588 → 0.713**) and held-out `test` (54 photos, 171 bricks)
+    from **0.700 → 0.774** top-1 (**+7.4 pp**), **0.766 → 0.852** `photo_top1`
+    (**+8.6 pp**), and **0.483 → 0.612** `macro-F1` (**+12.9 pp**), cutting
+    false positives into new Stage-1 classes in half (`44 → 21`). Default
+    `cpdo6z5r` reaches **0.789** top-1 / **0.959** top-3 / **0.852**
+    `photo_top1` on shadow-free single-view test photos and **4/4** in 2-view
+    mode on the bright 3-marker desk pair (`3062b` confidence `86 % → 93 %`).
 
 **Open**
 
@@ -252,6 +267,87 @@ Code versions in the column *Code*:
 | one way | same `PREPROCESS_VERSION`: only the way of `shape_internet_own` is left (Kaggle renders, size feature, `contrast: none`, `brick_mask` training images and their settings removed; tag `v1-legacy`). The scores of `ok1tq8ks` are unchanged, bit for bit (9 sheet crops, 4 internet photos). A new run with the same seed is not bit-identical to before: the removed size-noise step drew random numbers. Cache names changed, caches are rebuilt. |
 | yolo only |  the colour-threshold finder (`find_bricks`, `--method threshold`, `--source threshold`) and the hand-checked crops (`--source crops`, `data/raw/own_crops`) are gone (tag `v1-legacy`); `eval_own.py` only evaluates the whole pipeline on the sheet photos. `export_yolo.py` drafts labels with YOLO instead of `find_bricks`. Results of `ok1tq8ks` unchanged (0.830 top-1 on test with the size prior). |
 | structure | current code: `legorec.pipeline`, `ShapeClassifier` only takes BrickCrops (`legorec.shape.classifier`), training split into `training.py` / `training_data.py`; no change in behaviour (scores of `ok1tq8ks` bit for bit the same, same cache files). |
+
+## 2026-12-20 (2): Multi-pose LDraw-calibrated `SizePrior`
+
+**Question:** Inspecting `data/reference/part_sizes.csv` after switching to
+shadow-free `clean162_base` masks revealed a strong multimodal distribution on
+bricks and edge-standing plates: bricks rest either flat `(L, W)` or on their
+long side `(L, H)` (e.g. `3003` at `18.0 × 17.4 mm` and `17.8 × 13.7 mm`;
+`3004` at `17.9 × 9.6 mm` and `17.7 × 12.8 mm`; `3062b` at `9.4 × 9.0 mm` and
+`12.5 × 9.1 mm`). Fitting a single unimodal Gaussian per part inflated `sd` up
+to `0.168–0.223` (penalising bricks by `−0.6` to `−1.2` log-likelihood via
+`−log(sd)` at identical measurements), placed medians in no-man's-land (`3009`
+`12.8 mm`, `3062b` `11.0 mm`), and missed secondary resting modes altogether
+(causing `3003 → 3004`, `3002 → 3622`, and edge-on plates leaking into tiles).
+How much does modelling each part's distinct physical resting poses as a
+calibrated mixture recover — without retraining the CNN?
+
+**Setup:**
+
+- **Code (`src/legorec/shape/size_prior.py`, `scripts/size_check.py`):**
+  - Added `physical_poses(L, W, H)` generating each part's flat `(L, W)` pose
+    and (when distinct by `> 1.5 mm`) its side-lying `(max(L, H), min(L, H))`
+    pose.
+  - Added `SizePrior.fit_multipose(dimensions_mm_per_part, nominal_mm)`:
+    iteratively fits a shared 2-parameter projection law
+    (`measured = 1.0223 * nominal + 0.1427 * thickness` on `train`, rejecting
+    touching-brick outliers with log-distance `> 0.25`, leaving 490/505
+    inliers with calibrated RMSE `sd_long = 0.046 → 0.050`, `sd_short = 0.071`
+    instead of the old `0.138`), assigns train crops to their nearest physical
+    pose, and shrinks small clusters toward the calibrated physical prior
+    (Empirical Bayes, `PRIOR_STRENGTH = 5.0`). All 41 parts (19 measured +
+    22 unmeasured `n = 0`) receive both poses symmetrically.
+  - Updated `SizePrior.save()` / `load()` to store one CSV row per pose using
+    the existing 8-column schema (`82` rows in `data/reference/part_sizes.csv`),
+    and `log_likelihood()` to evaluate a uniform `logsumexp` mixture across a
+    part's poses (reducing identically to a single 2D Gaussian when `K = 1`).
+  - Design choices (Empirical-Bayes shrinkage + uniform `logsumexp`) were
+    selected strictly on `sheets.csv` `train` (fit) and `val` (27 photos,
+    87 crops), never tuning on `test`.
+
+**Result 1: Held-out `val` (27 photos, 87 crops, 3-seed `m2` mean):**
+
+| `SizePrior` variant | Top-1 | `photo_top1` | macro-F1 |
+|---|---:|---:|---:|
+| None (raw CNN) | 0.625 | 0.753 | 0.549 |
+| Old unimodal `part_sizes.csv` | 0.690 | 0.827 | 0.588 |
+| Pure physics multipose (`logsumexp`, calibrated RMSE) | 0.743 | 0.840 | 0.686 |
+| **Empirical-Bayes multipose (`m0 = 5`, adopted)** | **0.755** | **0.864** | **0.713** |
+
+**Result 2: Held-out `test` (54 photos, 171 bricks, `clean162_base`, zero CNN retraining):**
+
+| Run | Seed | Unimodal `top1` / `photo` / `mF1` | **Multipose `top1` / `top3` / `photo` / `mF1`** | Delta `top1` / `photo` / `mF1` |
+|---|---:|---:|---:|---:|
+| **`cpdo6z5r`** *(default)* | 0 | 0.737 / 0.778 / 0.520 | **0.789 / 0.959 / 0.852 / 0.594** | **+5.2 / +7.4 / +7.4 pp** |
+| `vjrecgoe` | 1 | 0.673 / 0.741 / 0.459 | **0.778 / 0.953 / 0.833 / 0.664** | **+10.5 / +9.2 / +20.5 pp** |
+| `empgx48p` | 2 | 0.690 / 0.778 / 0.469 | **0.754 / 0.953 / 0.870 / 0.577** | **+6.4 / +9.2 / +10.8 pp** |
+| ***`m2` 3-seed mean*** | ***0–2*** | ***0.700 / 0.766 / 0.483*** | ***0.774 / 0.955 / 0.852 / 0.612*** | ***+7.4 / +8.6 / +12.9 pp*** |
+| *Old-mask 3-seed mean* | *0–2* | *0.651 / 0.741 / 0.458* | *0.743 / 0.959 / 0.858 / 0.578* | *+9.2 / +11.7 / +12.0 pp* |
+
+- Across the 513 crops of the 3 `m2` seeds, total errors drop from **154 → 116
+  (−25 %)**. False positives into the 22 new Stage-1 classes are cut in half
+  (**44 → 21**, −52 %). Huge per-part gains match the exact bimodal parts:
+  `3002` `0.64 → 0.82`, `3003` `0.41 → 0.53`, `3004` `0.55 → 0.63`, `3009`
+  `0.00 → 0.22`, `3623` `0.67 → 0.97`, `3666` `0.67 → 1.00`, `3710`
+  `0.63 → 1.00`, `6215` `0.68 → 0.96`.
+- Remaining error breakdown (116 errors across 513 crops): **61/116 (53 %)** are
+  now pure upright same-footprint brick vs. plate (`55` brick→plate, `6`
+  plate→brick); outside same-footprint brick vs. plate the 3-seed `m2` mean is
+  **458/513 (89.3 %)**.
+- **Live desk-lamp 2-view pairs (`cpdo6z5r`):** bright 3-marker pair remains
+  **4/4** (`4073` 100 %, `6215` 89 %, `3023` 48 %, `3062b` 93 %, up from 86 %);
+  dark pair remains **3/4**.
+
+**Conclusion:**
+
+- Modelling flat and side-lying physical poses with Empirical-Bayes shrinkage
+  delivers **+7.4 pp** top-1, **+8.6 pp** `photo_top1`, and **+12.9 pp**
+  macro-F1 on unseen shadow-free test photos with zero CNN retraining, and
+  brings single-view top-3 to **95.5–95.9 %**.
+- Over half of all remaining single-view errors (53 %) are now physically
+  indistinguishable upright brick vs. plate pairs — making physical 3D height
+  estimation from `--side` (`solvePnP`) the clear next bottleneck.
 
 ## 2026-12-20: Background-mask guard in `single.py` and clean 3-seed Stage 1 retrain
 
