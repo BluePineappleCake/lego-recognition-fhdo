@@ -192,5 +192,10 @@ def test_predict_multiview_fuses_scores_and_keeps_top_size_prior(tmp_path):
     side_crops = [_rectangle_crop(20, 18)]
     assert classifier.predict_multiview(top_crops, side_crops)[0][0] == "3004"
 
+    # None side crop (rejected by quality gate) falls back cleanly to top-only
+    assert classifier.predict_multiview(top_crops, [None]) == classifier.predict(
+        top_crops
+    )
+
     with pytest.raises(ValueError, match="side crop"):
         classifier.predict_multiview(top_crops, [])

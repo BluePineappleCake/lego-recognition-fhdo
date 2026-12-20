@@ -91,6 +91,43 @@ def test_closest_mask_drops_detached_sliver():
     assert not chosen[35:38, 35:38].any()
 
 
+def test_side_mask_quality_gate_rejects_clipped_and_oversized():
+    from legorec.segment.sheet import AREA_MM, PX_PER_MM
+    from legorec.types import BrickCrop
+
+    top_mask = np.zeros((40, 40), bool)
+    top_mask[10:30, 10:30] = True  # 20x20 brick
+    top_crop = BrickCrop(np.zeros((40, 40, 3), np.uint8), top_mask, (100, 100, 40, 40))
+    x0_mm, _, y0_mm, _ = AREA_MM
+    ox, oy = x0_mm * PX_PER_MM + 100, y0_mm * PX_PER_MM + 100
+    H_inv = np.eye(3, dtype=np.float64)
+    ix0, iy0 = ox - 20, oy - 20
+
+    # clean centered 22x22 side mask -> passes
+    good = np.zeros((80, 80), bool)
+    good[29:51, 29:51] = True
+    assert bricks._good_side_mask(good, top_crop, H_inv, ix0, iy0, 40.0, 40.0, 40.0)
+
+    # touches patch edge (merged with neighbour) -> rejected
+    clipped = good.copy()
+    clipped[29:51, 0:51] = True
+    assert not bricks._good_side_mask(
+        clipped, top_crop, H_inv, ix0, iy0, 40.0, 40.0, 40.0
+    )
+
+    # oversized wrong neighbour (> 4x projected area) -> rejected
+    huge = np.zeros((80, 80), bool)
+    huge[5:75, 5:75] = True
+    assert not bricks._good_side_mask(huge, top_crop, H_inv, ix0, iy0, 40.0, 40.0, 40.0)
+
+    # far from projected centre -> rejected
+    shifted = np.zeros((80, 80), bool)
+    shifted[55:75, 55:75] = True
+    assert not bricks._good_side_mask(
+        shifted, top_crop, H_inv, ix0, iy0, 40.0, 40.0, 40.0
+    )
+
+
 def _fake_yolo_result(mask_arrays):
     """Minimal stand-in for an Ultralytics predict() result with .masks.data."""
     from types import SimpleNamespace
