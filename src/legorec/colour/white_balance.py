@@ -18,7 +18,7 @@ import cv2
 import numpy as np
 
 from legorec.colour.lab import srgb_to_linear
-from legorec.segment.sheet import PX_PER_MM, sheet_homography, warp_region, warp_with
+from legorec.segment.sheet import PX_PER_MM, sheet_info, warp_with
 
 # Grey card on template v2 (x 170-224, y 30-116 mm relative to marker 0),
 # inset by 5 mm on every side so its edges and the paper stay outside.
@@ -28,25 +28,44 @@ GREY_CARD_MM: tuple[float, float, float, float] | None = (175.0, 219.0, 35.0, 11
 # photos where the grey card was forgotten and the box shows only white paper.
 PAPER_MM = (-10.0, 15.0, 35.0, 125.0)
 
+# Template v3 (x 230-264, y 23-91 mm, inset by 5 mm; white strip between ID 0 and ID 4)
+GREY_CARD_MM_V3 = (235.0, 259.0, 28.0, 86.0)
+PAPER_MM_V3 = (-10.0, 15.0, 22.0, 60.0)
+
 CARD_REFLECTANCE = 0.18  # share of light the card reflects; check its datasheet
 CLIPPED = 250  # 8-bit value from which a pixel counts as overexposed
 MAX_CARD_TO_PAPER = 0.5  # an 18 % grey card is much darker than the white sheet
 _LUMA = np.array([0.2126, 0.7152, 0.0722])
 
 
-def grey_card(photo: np.ndarray, region_mm=None) -> np.ndarray | None:
-    """BGR sheet photo -> the grey card, warped flat, as RGB; or None.
-
-    None if the 4 markers are not found. Raises if GREY_CARD_MM is not set.
-    """
-    region_mm = region_mm or GREY_CARD_MM
-    if region_mm is None:
+def _card_region(region_mm, version: int):
+    if region_mm is not None:
+        return region_mm
+    if GREY_CARD_MM is None:
         raise ValueError(
             "GREY_CARD_MM is not set yet: measure the grey card on the sheet "
             "(legorec/colour/white_balance.py)"
         )
-    card = warp_region(photo, region_mm, PX_PER_MM)
-    return None if card is None else cv2.cvtColor(card, cv2.COLOR_BGR2RGB)
+    return GREY_CARD_MM_V3 if version == 3 else GREY_CARD_MM
+
+
+def grey_card(photo: np.ndarray, region_mm=None) -> np.ndarray | None:
+    """BGR sheet photo -> the grey card, warped flat, as RGB; or None.
+
+    None if fewer than 3 markers are found. Automatically uses GREY_CARD_MM_V3
+    on template v3 sheets. Raises if GREY_CARD_MM is not set.
+    """
+    if region_mm is None and GREY_CARD_MM is None:
+        raise ValueError(
+            "GREY_CARD_MM is not set yet: measure the grey card on the sheet "
+            "(legorec/colour/white_balance.py)"
+        )
+    info = sheet_info(photo, PX_PER_MM)
+    if info is None:
+        return None
+    H, version = info
+    card = warp_with(photo, H, _card_region(region_mm, version), PX_PER_MM)
+    return cv2.cvtColor(card, cv2.COLOR_BGR2RGB)
 
 
 def card_gains(
@@ -80,20 +99,24 @@ def card_gains(
 def sheet_gains(photo: np.ndarray, region_mm=None) -> np.ndarray:
     """BGR sheet photo -> gains from its grey card.
 
-    Raises ValueError if GREY_CARD_MM is not set, the markers are not found,
-    or the card is missing/unusable.
+    Raises ValueError if GREY_CARD_MM is not set, fewer than 3 markers are
+    found, or the card is missing/unusable.
     """
-    region_mm = region_mm or GREY_CARD_MM
-    if region_mm is None:
+    if region_mm is None and GREY_CARD_MM is None:
         raise ValueError(
             "GREY_CARD_MM is not set yet: measure the grey card on the sheet "
             "(legorec/colour/white_balance.py)"
         )
-    H = sheet_homography(photo, PX_PER_MM)
-    if H is None:
-        raise ValueError("not all 4 ArUco markers found: is this a photo of the sheet?")
-    card = cv2.cvtColor(warp_with(photo, H, region_mm, PX_PER_MM), cv2.COLOR_BGR2RGB)
-    paper = cv2.cvtColor(warp_with(photo, H, PAPER_MM, PX_PER_MM), cv2.COLOR_BGR2RGB)
+    info = sheet_info(photo, PX_PER_MM)
+    if info is None:
+        raise ValueError(
+            "not enough ArUco markers found: is this a photo of the sheet?"
+        )
+    H, version = info
+    card_mm = _card_region(region_mm, version)
+    paper_mm = PAPER_MM_V3 if version == 3 else PAPER_MM
+    card = cv2.cvtColor(warp_with(photo, H, card_mm, PX_PER_MM), cv2.COLOR_BGR2RGB)
+    paper = cv2.cvtColor(warp_with(photo, H, paper_mm, PX_PER_MM), cv2.COLOR_BGR2RGB)
     return card_gains(card, paper_rgb=paper)
 
 

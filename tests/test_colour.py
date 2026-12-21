@@ -305,3 +305,18 @@ def test_find_bricks_cli_uses_palette_and_falls_back_without_grey_card(
     )
     assert fallback == ["3001 95%"]
     assert "grey card missing" in capsys.readouterr().out
+
+
+def test_v3_sheet_uses_v3_grey_card_and_paper_regions():
+    from test_segment import OFFSET, SCALE, _fake_sheet_v3
+
+    from legorec.colour.white_balance import GREY_CARD_MM_V3, sheet_gains
+
+    lamp = (1.2, 1.0, 0.75)
+    photo = _fake_sheet_v3()
+    x0, x1, y0, y1 = (round((v + OFFSET) * SCALE) for v in GREY_CARD_MM_V3)
+    photo[y0 - 6 : y1 + 6, x0 - 6 : x1 + 6] = _card(lamp)[0, 0][::-1]
+
+    gains = sheet_gains(photo)
+    # Neutral white balance inverts the lamp tint
+    assert np.allclose(gains / gains[1], [1.0 / 1.2, 1.0, 1.0 / 0.75], atol=0.05)
