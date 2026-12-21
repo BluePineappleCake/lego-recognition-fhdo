@@ -96,3 +96,58 @@ def test_blurry_low_contrast_markers_use_relaxed_fallback(monkeypatch):
     area = brick_area(photo, px_per_mm=4)
     assert area is not None
     assert np.allclose(area[30 * 4, 40 * 4].astype(int), (40, 40, 200), atol=30)
+
+
+def _fake_sheet_v3():
+    """A flat template v3 sheet: 8 markers (IDs 0-7), wider brick area, two bricks."""
+    from legorec.segment.sheet import AREA_MM_V3, MARKER_SIZES_MM, MARKERS_V3_MM
+
+    photo = np.full(
+        ((160 + 2 * OFFSET) * SCALE, (247 + 2 * OFFSET) * SCALE, 3), 255, np.uint8
+    )
+    aruco = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+    for i, (mx, my) in MARKERS_V3_MM.items():
+        side = MARKER_SIZES_MM[i] * SCALE
+        cx, cy = (mx + OFFSET) * SCALE, (my + OFFSET) * SCALE
+        marker = cv2.cvtColor(
+            cv2.aruco.generateImageMarker(aruco, i, side), cv2.COLOR_GRAY2BGR
+        )
+        photo[cy - side // 2 : cy + side // 2, cx - side // 2 : cx + side // 2] = marker
+    x0, x1, y0, y1 = ((v + OFFSET) * SCALE for v in AREA_MM_V3)
+    photo[y0:y1, x0:x1] = (160, 90, 30)
+    photo[y0 + 60 : y0 + 120, x0 + 60 : x0 + 180] = (40, 40, 200)  # brick at (40, 30)
+    photo[y0 + 250 : y0 + 310, x0 + 360 : x0 + 420] = (40, 40, 200)  # right side (v3)
+    return photo
+
+
+def test_v3_sheet_auto_detected_and_survives_missing_markers():
+    from legorec.segment.sheet import (
+        AREA_MM_V3,
+        MARKER_SIZES_MM,
+        MARKERS_V3_MM,
+        sheet_info,
+    )
+
+    photo = _fake_sheet_v3()
+    px = 4
+    info = sheet_info(photo, px_per_mm=px)
+    assert info is not None and info[1] == 3
+
+    area = brick_area(photo, px_per_mm=px)
+    x0, x1, y0, y1 = AREA_MM_V3
+    assert area.shape == ((y1 - y0) * px, (x1 - x0) * px, 3)
+    assert np.allclose(area[30 * px, 40 * px].astype(int), (40, 40, 200), atol=30)
+    assert np.allclose(area[93 * px, 130 * px].astype(int), (40, 40, 200), atol=30)
+
+    # Erase 4 of the 8 markers (including 3 corners!) -> remaining 4 still warp cleanly
+    for mid in (0, 1, 2, 6):
+        mx, my = MARKERS_V3_MM[mid]
+        half = (MARKER_SIZES_MM[mid] // 2 + 4) * SCALE
+        cx, cy = (mx + OFFSET) * SCALE, (my + OFFSET) * SCALE
+        photo[cy - half : cy + half, cx - half : cx + half] = 255
+    area_partial = brick_area(photo, px_per_mm=px)
+    assert area_partial is not None
+    assert area_partial.shape == area.shape
+    assert np.allclose(
+        area_partial[30 * px, 40 * px].astype(int), (40, 40, 200), atol=30
+    )

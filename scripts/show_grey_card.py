@@ -15,9 +15,9 @@ from pathlib import Path
 
 import cv2
 
-from legorec.colour.white_balance import GREY_CARD_MM, sheet_gains
+from legorec.colour.white_balance import GREY_CARD_MM, GREY_CARD_MM_V3, sheet_gains
 from legorec.paths import processed_dir
-from legorec.segment.sheet import AREA_MM, MARKERS_MM, warp_region
+from legorec.segment.sheet import AREA_MM, AREA_MM_V3, MARKERS_MM, sheet_info, warp_with
 
 PX = 4  # px per mm of the drawing
 BORDER = 20  # mm around the markers
@@ -54,18 +54,26 @@ def main():
         if photo is None:
             print(f"[skip] {name}: cannot read it")
             continue
-        flat = warp_region(photo, sheet_mm, PX)
-        if flat is None:
-            print(f"[skip] {name}: not all 4 markers found")
+        info = sheet_info(photo, PX)
+        if info is None:
+            print(f"[skip] {name}: fewer than 3 markers found")
             continue
-        rect(flat, AREA_MM, (0, 200, 0))
-        line = f"{name}: "
-        if card_mm is None:
+        H, version = info
+        flat = warp_with(photo, H, sheet_mm, PX)
+        area_mm = AREA_MM_V3 if version == 3 else AREA_MM
+        active_card = (
+            card_mm
+            if args.card
+            else (GREY_CARD_MM_V3 if version == 3 else GREY_CARD_MM)
+        )
+        rect(flat, area_mm, (0, 200, 0))
+        line = f"{name} (v{version}): "
+        if active_card is None:
             line += "GREY_CARD_MM not set, use --card"
         else:
-            rect(flat, card_mm, (255, 0, 255))
+            rect(flat, active_card, (255, 0, 255))
             try:
-                gains = sheet_gains(photo, card_mm)
+                gains = sheet_gains(photo, active_card)
                 line += "gains R G B = " + " ".join(f"{g:.2f}" for g in gains)
             except ValueError as e:
                 line += str(e)
