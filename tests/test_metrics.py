@@ -4,6 +4,7 @@ import pytest
 from legorec.eval.metrics import (
     LENGTH_PAIRS,
     PART_GEOMETRY,
+    calibration_metrics,
     classification_metrics,
     error_breakdown,
     group_top1,
@@ -80,3 +81,14 @@ def test_length_pairs_come_from_the_geometry():
             PART_GEOMETRY[part] for part in pair
         )
         assert family_a == family_b and width_a == width_b
+
+
+def test_calibration_metrics_match_known_probabilities():
+    # Two examples, each with 80 % probability on class 0: one right, one wrong
+    # -> accuracy 0.5, mean confidence 0.8 -> ECE = 0.3
+    logit = float(np.log(4.0))
+    logits = np.array([[logit, 0.0], [logit, 0.0]])
+    y = np.array([0, 1])
+    m = calibration_metrics(logits, y)
+    assert m["ece"] == pytest.approx(0.3, abs=1e-6)
+    assert m["nll"] == pytest.approx(-0.5 * (np.log(0.8) + np.log(0.2)), abs=1e-6)

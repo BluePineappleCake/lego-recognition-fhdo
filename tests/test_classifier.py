@@ -204,3 +204,40 @@ def test_predict_multiview_fuses_scores_and_keeps_top_size_prior(tmp_path):
 
     with pytest.raises(ValueError, match="side crop"):
         classifier.predict_multiview(top_crops, [])
+
+
+def test_calibration_scales_scores_and_loads_only_with_size_prior(
+    tmp_path, monkeypatch
+):
+    import json
+
+    from legorec.shape import size_prior
+
+    table = tmp_path / "sizes.csv"
+    size_prior.SizePrior.fit({"3001": [(36.0, 18.0)] * 5}).save(table)
+    cal = tmp_path / "calibration.json"
+    cal.write_text(json.dumps({"cnn_scale": 0.5, "prior_scale": 0.5}), encoding="utf-8")
+    monkeypatch.setattr(shape_classifier, "TABLE", table)
+    monkeypatch.setattr(shape_classifier, "CALIBRATION", cal)
+    ckpt = _save_tiny_checkpoint(tmp_path / "shape.pt")
+
+    calibrated = load_classifier(ckpt, device="cpu")
+    uncalibrated = load_classifier(ckpt, device="cpu", calibration=None)
+    no_prior = load_classifier(ckpt, device="cpu", size_prior=None)
+
+    assert (calibrated.cnn_scale, calibrated.prior_scale) == (0.5, 0.5)
+    assert (uncalibrated.cnn_scale, uncalibrated.prior_scale) == (1.0, 1.0)
+    assert (no_prior.cnn_scale, no_prior.prior_scale) == (1.0, 1.0)
+
+    crops = [_crop_with_two_bricks()]
+    np.testing.assert_allclose(
+        calibrated.scores(crops), 0.5 * uncalibrated.scores(crops), rtol=1e-5
+    )
+    # Scaling by 0.5 keeps the same top-1 part but softens confidence
+    p_cal = calibrated.predict(crops)[0]
+    p_raw = uncalibrated.predict(crops)[0]
+    assert p_cal[0] == p_raw[0] and p_cal[1] <= p_raw[1] + 1e-6
+    assert calibrated.predict_multiview(crops, [None]) == calibrated.predict(crops)
+
+    with pytest.raises(ValueError, match="positive"):
+        ShapeClassifier(ckpt, cnn_scale=0.0)

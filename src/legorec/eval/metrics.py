@@ -1,5 +1,6 @@
 """Metrics for the shape classifier. Same functions for renders and real photos."""
 
+import itertools
 import math
 from collections import Counter, defaultdict
 
@@ -95,6 +96,34 @@ def softmax(logits: np.ndarray) -> np.ndarray:
     """Scores -> probabilities per row (subtracting the max avoids overflow)."""
     exp = np.exp(logits - logits.max(axis=1, keepdims=True))
     return exp / exp.sum(axis=1, keepdims=True)
+
+
+def calibration_metrics(
+    logits: np.ndarray, y: np.ndarray, n_bins: int = 10
+) -> dict[str, float]:
+    """Negative log-likelihood and expected calibration error (ECE).
+
+    ECE splits predictions into `n_bins` confidence buckets on [0, 1] and
+    averages |accuracy - mean_confidence| weighted by bucket size.
+    """
+    logits = np.asarray(logits, dtype=np.float64)
+    y = np.asarray(y, dtype=np.int64)
+    shifted = logits - logits.max(axis=1, keepdims=True)
+    log_probs = shifted - np.log(np.exp(shifted).sum(axis=1, keepdims=True))
+    nll = float(-log_probs[np.arange(len(y)), y].mean())
+
+    probs = np.exp(log_probs)
+    conf = probs.max(axis=1)
+    correct = (probs.argmax(axis=1) == y).astype(np.float64)
+    edges = np.linspace(0.0, 1.0, n_bins + 1)
+    ece = 0.0
+    for low, high in itertools.pairwise(edges):
+        in_bin = (conf >= low) & (conf <= high if high == 1.0 else conf < high)
+        if in_bin.any():
+            ece += float(in_bin.mean()) * abs(
+                float(correct[in_bin].mean()) - float(conf[in_bin].mean())
+            )
+    return {"nll": nll, "ece": ece}
 
 
 def classification_metrics(logits: np.ndarray, y: np.ndarray) -> dict[str, float]:

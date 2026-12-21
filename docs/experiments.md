@@ -248,8 +248,10 @@ only.
       the size prior on the sheet replaces it for now.
 - [ ] Plate 2×2 vs plate 2×2 with 2 studs (13 errors, same size): try
       `size: 128`.
-- [ ] Calibrate the confidences (temperature scaling on val) before using them
-      to flag unsure bricks.
+- [x] Calibrate the confidences (temperature scaling on val) before using them
+      to flag unsure bricks (`scripts/calibrate.py`, 1-param shared scale
+      `0.7392` in `data/reference/calibration.json`, val LOO-CV ECE
+      0.159 → 0.086, test ECE 0.107 → 0.060, 2026-12-21).
 - [x] Store `PREPROCESS_VERSION` in the checkpoints and warn on a mismatch
       (`preprocess` field saved in `save_checkpoint` and checked with a warning
       in `ShapeClassifier`, PR #69).
@@ -401,6 +403,20 @@ our 54 own test sheet photos and live multi-view desk piles?
   0.655 (+3.9 pp), but with `SizePrior` only gives 0.784 (`photo_top1` 0.833)
   vs. 0.789 for `cpdo6z5r` alone — `SizePrior` already filters most random
   single-seed CNN outliers while systematic brick-vs-plate errors remain.
+- **Post-fusion confidence calibration (`scripts/calibrate.py`,
+  `data/reference/calibration.json`):** the raw CNN is nearly calibrated on the
+  27 `val` photos (mean conf 0.605 at 0.598 top-1), whereas adding
+  `z_cnn + log_p_size` double-counts shared shape cues and pushes mean
+  confidence to 0.824 at 0.713 top-1 (ECE 0.159). Fitting scale parameters by
+  NLL with leave-one-photo-out CV on `val` (27 folds) shows that a **1-parameter
+  shared temperature** (`cnn_scale = prior_scale = 0.7392`, fold range
+  `[0.709, 0.780]`, $T \approx 1.35$) beats a 2-parameter `(a, b)` fit out of
+  fold (val LOO-CV NLL **0.818** vs. 0.838, ECE **0.086** vs. 0.088, top-1
+  **0.713** vs. 0.690). On the held-out 54 test photos (171 bricks), the
+  val-fitted 1-parameter scale keeps top-1/top-3/`photo_top1` unchanged
+  (0.731 / 0.942 / 0.833), lowers NLL **0.991 → 0.930** (vs. 0.957 for
+  2-parameter), cuts ECE by 44 % (**0.107 → 0.060**), and brings mean
+  confidence from 0.802 to **0.714** (close to the true 0.731 accuracy).
 
 **Conclusion:**
 

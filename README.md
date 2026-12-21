@@ -342,9 +342,10 @@ view of the same stationary bricks.
   position on the sheet (8 px/mm).
 - `brick.colour` is a `ColourMatch` (id, name, delta E, confidence), or `None`
   if no palette was passed.
-- `confidence` is the model's probability for its answer (0 to 1). It is **not
-  calibrated** yet: on real photos the model can be wrong with 70–80 %
-  confidence.
+- `confidence` is the model's probability for its answer (0 to 1). On sheet
+  photos with the size prior, `load_classifier()` loads the temperature scale
+  from `data/reference/calibration.json` (fitted on `val` by
+  `scripts/calibrate.py`, test ECE 0.060; pass `calibration=None` to disable).
 - Only the shape step, for crops you already have:
   `load_classifier().predict(crops)` (`legorec.shape.classifier`). The size
   prior is on there, so the crops must come from a sheet photo; for other
@@ -467,6 +468,7 @@ All files, by pipeline step:
 | `export_yolo.py`, `cvat_labels.py`, `show_labels.py` | YOLO labels: export, correct by hand in CVAT, check by eye |
 | `render_ldraw.py` | our own renders from the LDraw library (Blender) |
 | `size_check.py` | the size of every part in mm: the table of the size prior |
+| `calibrate.py` | temperature scaling on `val` sheet photos (`data/reference/calibration.json`) |
 | `show_grey_card.py` | draws where the code looks for the grey card, prints the gains |
 | `measure_colours.py` | our reference colours, measured on train photos |
 

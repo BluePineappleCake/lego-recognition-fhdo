@@ -94,17 +94,18 @@ Scientific Data 10, 811 (2023).
 
 The download (`05 - dataset.zip`, 6.0 GB) holds 448 parts: `photos/` (10 %
 of the images) and `renders/` (90 %), each with one folder per part number,
-single bricks on a white background. Since 2026-12-19 (Stage 1) we use **41
-parts**: our original 19 parts plus 22 standard bricks, plates, tiles and
-slopes (full list in [`docs/experiments.md`](../docs/experiments.md)). Copy
-their folders into `data/raw/internet/photos/` and `data/raw/internet/renders/`
-with human-readable names (`3001` → `3001 brick 2x4`; dataset aliases:
+single bricks on a white background. Since 2026-12-21 (Stage 2) we use **79
+parts**: our 41 Stage 1 parts plus 38 plates, jumpers, tiles, cones/dishes,
+curved slopes, arches, clips/panels and basic Technic beams/gears (full list
+in [`docs/experiments.md`](../docs/experiments.md)). Copy their folders into
+`data/raw/internet/photos/` and `data/raw/internet/renders/` with
+human-readable names (`3001` → `3001 brick 2x4`; dataset aliases:
 `6141` → `4073 round plate 1x1`, `3062` → `3062b round brick 1x1`,
 `3068` → `3068b tile 2x2`).
 
-- `photos/<part folder>/`: 10,614 real photos of 41 parts, one brick per
+- `photos/<part folder>/`: 19,732 real photos of 79 parts, one brick per
   image, tightly cropped.
-- `renders/<part folder>/`: 98,026 coloured renders of all 41 parts, tightly
+- `renders/<part folder>/`: 152,815 coloured renders of all 79 parts, tightly
   cropped. Some folders also hold mould variants under their own number (3065
   and 93792 in `3004 brick 1x2`, 30071 in `3005 brick 1x1`, 30057 in `4073
   round plate 1x1`, ...): they count as the folder's part (code:

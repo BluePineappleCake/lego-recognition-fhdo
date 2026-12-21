@@ -1,0 +1,8 @@
+{
+  "cnn_scale": 0.7392,
+  "prior_scale": 0.7392,
+  "mode": "1-param",
+  "model": "shape.pt",
+  "val_photos": 27,
+  "val_bricks": 87
+}
