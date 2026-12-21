@@ -28,8 +28,8 @@ GREY_CARD_MM: tuple[float, float, float, float] | None = (175.0, 219.0, 35.0, 11
 # photos where the grey card was forgotten and the box shows only white paper.
 PAPER_MM = (-10.0, 15.0, 35.0, 125.0)
 
-# Template v3 (x 209-263, y 37-123 mm, inset by 5 mm; white strip between ID 0 and ID 4)
-GREY_CARD_MM_V3 = (214.0, 258.0, 42.0, 118.0)
+# Template v3 (x 230-264, y 23-91 mm, inset by 5 mm; white strip between ID 0 and ID 4)
+GREY_CARD_MM_V3 = (235.0, 259.0, 28.0, 86.0)
 PAPER_MM_V3 = (-10.0, 15.0, 22.0, 60.0)
 
 CARD_REFLECTANCE = 0.18  # share of light the card reflects; check its datasheet

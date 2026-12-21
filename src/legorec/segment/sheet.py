@@ -2,9 +2,10 @@
 coloured brick area to a flat, top-down image at PX_PER_MM pixels per mm.
 
 Template v2 has 4 corner markers (IDs 0-3); template v3 keeps the same 4
-corners and adds 4 markers (IDs 4-7) around a wider brick area with 5 mm
-petrol bleed (`docs/capture_template_v3_a4.pdf`). If any of IDs 4-7 is found,
-v3 layout is selected automatically while old v2 photos keep working as before.
+corners and adds 3 edge markers (IDs 4-6) around a maximized brick area
+(195 x 155 mm, +44 % vs v2) with 5 mm petrol bleed
+(`docs/capture_template_v3_a4.pdf`). If any of IDs 4-6 is found, v3 layout is
+selected automatically while old v2 photos keep working as before.
 
 On the warped image every brick has its real size: 8 pixels are 1 mm. The
 bricks themselves are found by YOLO (legorec.segment.bricks).
@@ -23,17 +24,16 @@ MARKER_SIZE_MM = 30  # printed side length of corner markers (v2 & v3)
 # brick area relative to marker 0 in mm: x from, x to, y from, y to
 AREA_MM = (25, 160, 15, 170)
 
-# template v3: same 4 corners + 4 inner markers around the brick area
+# template v3: same 4 corners + 3 edge markers around a maximized brick area
 MARKERS_V3_MM = {
     **MARKERS_MM,
     4: (0, 80),
-    5: (191, 0),
-    6: (191, 80),
-    7: (191, 160),
+    5: (182, -7),
+    6: (247, 114),
 }
-MARKER_SIZES_MM = {0: 30, 1: 30, 2: 30, 3: 30, 4: 26, 5: 24, 6: 24, 7: 24}
+MARKER_SIZES_MM = {0: 30, 1: 30, 2: 30, 3: 30, 4: 26, 5: 22, 6: 26}
 # same (x0, y0) = (25, 15) as v2 so side-view projection stays aligned
-AREA_MM_V3 = (25, 169, 15, 168)
+AREA_MM_V3 = (25, 220, 15, 170)
 
 _DICT = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
 _DETECTOR = cv2.aruco.ArucoDetector(_DICT, cv2.aruco.DetectorParameters())

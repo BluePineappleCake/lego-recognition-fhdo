@@ -99,7 +99,7 @@ def test_blurry_low_contrast_markers_use_relaxed_fallback(monkeypatch):
 
 
 def _fake_sheet_v3():
-    """A flat template v3 sheet: 8 markers (IDs 0-7), wider brick area, two bricks."""
+    """A flat template v3 sheet: 7 markers (IDs 0-6), 195x155 mm brick area."""
     from legorec.segment.sheet import AREA_MM_V3, MARKER_SIZES_MM, MARKERS_V3_MM
 
     photo = np.full(
@@ -116,7 +116,11 @@ def _fake_sheet_v3():
     x0, x1, y0, y1 = ((v + OFFSET) * SCALE for v in AREA_MM_V3)
     photo[y0:y1, x0:x1] = (160, 90, 30)
     photo[y0 + 60 : y0 + 120, x0 + 60 : x0 + 180] = (40, 40, 200)  # brick at (40, 30)
-    photo[y0 + 250 : y0 + 310, x0 + 360 : x0 + 420] = (40, 40, 200)  # right side (v3)
+    photo[y0 + 250 : y0 + 310, x0 + 480 : x0 + 540] = (
+        40,
+        40,
+        200,
+    )  # far right (170, 93)
     return photo
 
 
@@ -137,10 +141,10 @@ def test_v3_sheet_auto_detected_and_survives_missing_markers():
     x0, x1, y0, y1 = AREA_MM_V3
     assert area.shape == ((y1 - y0) * px, (x1 - x0) * px, 3)
     assert np.allclose(area[30 * px, 40 * px].astype(int), (40, 40, 200), atol=30)
-    assert np.allclose(area[93 * px, 130 * px].astype(int), (40, 40, 200), atol=30)
+    assert np.allclose(area[93 * px, 170 * px].astype(int), (40, 40, 200), atol=30)
 
-    # Erase 4 of the 8 markers (including 3 corners!) -> remaining 4 still warp cleanly
-    for mid in (0, 1, 2, 6):
+    # Erase 3 of the 7 markers (including 3 corners!) -> remaining 4 still warp cleanly
+    for mid in (0, 1, 2):
         mx, my = MARKERS_V3_MM[mid]
         half = (MARKER_SIZES_MM[mid] // 2 + 4) * SCALE
         cx, cy = (mx + OFFSET) * SCALE, (my + OFFSET) * SCALE
