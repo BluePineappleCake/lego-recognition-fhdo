@@ -10,6 +10,7 @@ Unknown term? See [How to read this log](#how-to-read-this-log).
 
 **Contents:** [Where we stand](#where-we-stand) ·
 [How to read this log](#how-to-read-this-log) ·
+[2026-12-21](#2026-12-21-stage-2-class-expansion-41--79-parts-and-width48-backbone) ·
 [2026-12-20 (3)](#2026-12-20-3-synthetic-touching-brick-yolo-touching_v1-and-aruco-fallback) ·
 [2026-12-20 (2)](#2026-12-20-2-multi-pose-ldraw-calibrated-sizeprior) ·
 [2026-12-20](#2026-12-20-background-mask-guard-in-singlepy-and-clean-3-seed-stage-1-retrain) ·
@@ -29,12 +30,12 @@ Unknown term? See [How to read this log](#how-to-read-this-log).
 
 ## Where we stand
 
-State after the entry of 2026-12-20 (3). Please update this section when you
+State after the entry of 2026-12-21. Please update this section when you
 add an entry.
 
 Since 2026-11-21 `main` only keeps the team's training pipeline (now
-`shape_stage1`, 41 parts; `shape_internet_own` stays as the 19-part baseline
-config). Runs with Kaggle renders, the size feature, without contrast stretch
+`shape_stage2_w48`, 79 parts; `shape_stage1` and `shape_internet_own` stay as
+the 41- and 19-part baseline configs). Runs with Kaggle renders, the size feature, without contrast stretch
 or with `brick_mask` training images need the code of the Git tag `v1-legacy`;
 their configs and `data/splits/renders.csv` are there too. The same holds for
 the colour-threshold finder `find_bricks` and the evaluation on the
@@ -172,6 +173,24 @@ only.
     `cpdo6z5r` holds 0.789 top-1 / 0.959 top-3 on the 54 own test photos
     (3-seed mean 0.764 vs 0.774). Also added a CLAHE + unsharp ArUco fallback
     in `sheet.py` that recovers blurry far markers on angled `--side` photos.
+21. Stage 2 class expansion (`configs/shape_stage2_w48.yaml`, 41 → 79 parts:
+    +38 well-populated parts from the TU Gdańsk dataset across classic plates,
+    jumpers, tiles, cones/dishes, curved slopes/arches, clips/brackets/panels,
+    and basic Technic beams/gears, excluding sparse `< 20`-capture parts and
+    top-down-identical SNOT/Technic bricks) trained on `touching_v1` `m2`
+    masks (`236,232` images/epoch) reaches **94.9 %** top-1 (**98.5 %**
+    capture top-1, **0.943** macro-F1) across all 79 parts on `internet/val`
+    (`width=48`, `805swy98`, 2.66M params, vs. 94.1 % / 98.1 % / 0.937 for
+    `width=32`, `sy1qfo9s`), with 94.5–96.8 % on the three new part groups and
+    98.3 % capture top-1 on the 41 shared Stage 1 parts (McNemar p = 1.0 vs.
+    `cpdo6z5r`). On our 54 own test sheet photos (19 original parts, with the
+    154-row multi-pose `SizePrior`), `photo_top1` stays unchanged at **0.833**
+    (McNemar p = 1.0) and raw CNN `top1_k` improves over all 3 Stage 1 seeds
+    (0.673 vs. 0.626–0.655), while unrestricted per-crop top-1 with `SizePrior`
+    is **0.731** (vs. 0.764 Stage 1 mean / 0.789 `cpdo6z5r`): only 6/171
+    (3.5 %) crops land in the 38 new classes (32 of 38 cause 0/171 FP). On the
+    live 4-view 9-brick desk pile (`quad10`), `805swy98` matches `cpdo6z5r` at
+    7/9 right. Default model since 2026-12-21: `805swy98` (79 parts, `width=48`).
 
 **Open**
 
@@ -214,10 +233,11 @@ only.
       real-sheet recall on unseen parts and replace their LDraw-estimated
       (`n = 0`) rows in `data/reference/part_sizes.csv` (2026-12-19).
 - [x] Switch `models/shape.pt` to Stage 1 (`89lln462` on 2026-12-19; updated
-      to `m2`-retrained `cpdo6z5r` on 2026-12-20); Stage 2 still open.
-- [ ] Sync the offline Stage 1 runs (`2oa5uies`, `89lln462`, `taz9jv2r`,
-      `eg5qmg6p`, `cpdo6z5r`, `vjrecgoe`, `empgx48p`) to W&B and tag
-      `cpdo6z5r` as `shape-cnn:default`.
+      to `m2`-retrained `cpdo6z5r` on 2026-12-20) and Stage 2 (`805swy98`,
+      79 parts, `width=48`, on 2026-12-21).
+- [ ] Sync the offline Stage 1 and Stage 2 runs (`2oa5uies`, `89lln462`,
+      `taz9jv2r`, `eg5qmg6p`, `cpdo6z5r`, `vjrecgoe`, `empgx48p`, `sy1qfo9s`,
+      `805swy98`) to W&B and tag `805swy98` as `shape-cnn:default`.
 - [ ] Shadows: `brick_mask` counts the shadow as brick. Fix it, then check on
       renders that nothing gets worse (`scripts/check_preprocess.py`, removed
       on 2026-11-21, in the Git history). Partly done: training images now
@@ -281,7 +301,117 @@ Code versions in the column *Code*:
 | structure | `legorec.pipeline`, `ShapeClassifier` only takes BrickCrops (`legorec.shape.classifier`), training split into `training.py` / `training_data.py`; no change in behaviour (scores of `ok1tq8ks` bit for bit the same, same cache files). |
 | stage1 + 768 | `IMGSZ = 768` in YOLO (`bricks.py`, [#68](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/68)), colour pipeline wired in ([#70](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/70)), 41-part Stage 1 config and LDraw size prior ([#71](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/71)). |
 | clean162 + m2 | 162/162 hand-corrected YOLO train labels, 3-marker fallback, `--side` 2-view fusion ([#72](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/72)), `MASK_VERSION = 2` background-mask check in `single.py` ([#73](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/73)), multi-pose `SizePrior.fit_multipose()` replacing `fill_from_nominal()` ([#74](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/74), [#75](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/75)). |
-| touching + aruco | Synthetic touching-brick YOLO (`touching_v1`) as `models/bricks_yolo.pt`, refitted `data/reference/part_sizes.csv`, and relaxed CLAHE + unsharp ArUco fallback in `sheet.py` (`_detect_markers`). Current code. |
+| touching + aruco | Synthetic touching-brick YOLO (`touching_v1`) as `models/bricks_yolo.pt`, refitted `data/reference/part_sizes.csv`, and relaxed CLAHE + unsharp ArUco fallback in `sheet.py` (`_detect_markers`). |
+| stage2-79 | Exclusive brick masks, side-mask quality gate, occlusion-aware `SizePrior`, multi-side fusion ([#79](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/79), [#80](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/80)), and 79-part Stage 2 splits / configs / `part_sizes.csv`. Current code. |
+
+## 2026-12-21: Stage 2 class expansion (41 → 79 parts) and `width=48` backbone
+
+**Question:** The full TU Gdańsk dataset (`05 - dataset.zip`) contains 448 LEGO
+parts (52,597 real photos + 567,481 renders), of which 41 are in Stage 1.
+Which additional parts can we add cleanly without dragging down accuracy on our
+core bricks, does doubling the class count (41 → 79) benefit from a wider
+`SmallCNN` (`width=48` vs. `width=32`), and how much accuracy does it cost on
+our 54 own test sheet photos and live multi-view desk piles?
+
+**Setup:**
+
+- **Part selection (38 new parts, 41 → 79 classes):** audited all 407 remaining
+  parts in `05 - dataset.zip` against local LDraw `.dat` files and capture
+  counts. Filtered out 143 sparse parts (`< 20` unique captures, including
+  `3007`, `3008`, `3032`, `3034`, `3070b`, `98138`, Technic pins/axles),
+  top-down-identical SNOT/Technic bricks (`3700`, `32000`, `32064a`, `3701`,
+  `6541`, `2877`, `30136`, `30414`, `87087`, `4070`), inverted slopes
+  (`3660`, `3665`), and oversized/niche parts. Added **38 well-populated parts**
+  (≥ 30 captures, ≥ 108 photos, 9,118 photos + 54,789 renders total):
+  - *Package A — classic system plates, jumpers, tiles, round/cones, slopes,
+    arches (20):* `3460` plate 1×8, `2639` plate corner 4×4, `26601` plate 2×2
+    without corner, `15573` jumper plate 1×2, `87580` jumper plate 2×2, `18674`
+    round jumper 2×2, `60474` round plate 4×4, `63864` tile 1×3, `4162` tile
+    1×8, `2412b` grille tile 1×2, `15535` round tile 2×2 with hole, `85080`
+    corner round brick 2×2, `64288` cone 1×1, `3942c` cone 2×2×2, `30367c` dome
+    cylinder 2×2, `43898` dish 3×3, `93273` curved slope 4×1 double, `11153`
+    curved slope 4×1, `15254` arch 1×6×2, `3659` arch 1×4.
+  - *Package B — clips, brackets, panels, window (9):* `61252` plate 1×1
+    horizontal clip, `4081b` plate 1×1 clip light, `44728` bracket 1×2–2×2,
+    `60475b` brick 1×1 vertical clip, `4865b` panel 1×2×1, `15207` panel 1×4×1,
+    `87552` panel 1×2×2, `87544` panel 1×2×3, `60592` window 1×2×2.
+  - *Package C — basic Technic beams and gears (9):* `60483` beam 2, `32523`
+    beam 3, `32316` beam 5, `32524` beam 7, `32140` bent beam 2×4, `32526` bent
+    beam 3×5, `60484` T-beam 3×3, `10928` gear 8t, `32198` gear 20t bevel.
+- **Splits (`data/splits/internet.csv`, `internet_renders.csv`):** extended via
+  `split_by_hash` (`0` pre-existing groups changed): `internet_photos`
+  (`ebbf8097`) 13,646 train / 2,934 val / 3,152 test (6,043 capture groups);
+  `internet_renders` (`1898f86f`) 122,232 train / 15,211 val / 15,372 test
+  (133,942 pose groups). All 9 caches rebuilt on current `models/bricks_yolo.pt`
+  (`touching_v1`, `2403de`) with `MASK_VERSION = 2` (236,232 training
+  images/epoch at `real_repeat=8`).
+- **Size prior (`data/reference/part_sizes.csv`):** rebuilt via
+  `scripts/size_check.py --ldraw C:/ldraw` (154 multi-pose rows for all 79
+  parts: 19 measured + 60 LDraw-calibrated `n = 0`).
+- **Training (from scratch, seed 0, 30 epochs, OneCycle AdamW):**
+  - Sanity check (`zzpd19l1`): 1-batch overfit loss `0.0159` (`width=32`).
+  - `sy1qfo9s` ([`configs/shape_stage2.yaml`](../configs/shape_stage2.yaml),
+    `width=32`, 1.19M params): exact Stage 1 capacity match.
+  - `805swy98` ([`configs/shape_stage2_w48.yaml`](../configs/shape_stage2_w48.yaml),
+    `width=48`, 2.66M params): wider backbone for 79 classes.
+
+**Result 1: `internet/val` (all 79 parts, 2,934 imgs / 905 captures, `touching_v1` `m2` masks) and render test sets:**
+
+| Run | Config | Params | `all 79` Top-1 | Top-3 | Capture Top-1 | Macro-F1 | `internet_renders/test` (15,372) | `own_renders/test` (600) | Stage-1 (41) | Pkg A (20) | Pkg B (9) | Pkg C (9) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `sy1qfo9s` | `shape_stage2` (`w=32`) | 1.19M | 94.1 % | **98.5 %** | 98.1 % | 0.937 | 87.6 % | 98.7 % | 93.2 % | 95.8 % | 93.8 % | 96.1 % |
+| **`805swy98`** *(default)* | `shape_stage2_w48` (`w=48`) | 2.66M | **94.9 %** | 98.3 % | **98.5 %** | **0.943** | **89.9 %** | **99.0 %** | **94.0 %** | **96.8 %** | **94.5 %** | **96.5 %** |
+
+- On the **41 shared Stage 1 parts** (`1,565` imgs / `409` captures, same
+  `touching_v1` masks), `805swy98` reaches **94.0 %** top-1 (**95.0 %**
+  `top1_k`, **98.3 %** capture top-1) vs. `cpdo6z5r` **90.8 %** / **98.3 %**
+  capture (McNemar on 41-part captures: `2/2`, `p = 1.000`; also above
+  `cpdo6z5r`'s original 93.7 % on `clean162_base` masks).
+- All three new packages score higher (94.5–96.8 %) than the 41 Stage 1 parts
+  (94.0 %). `width=48` outperforms `width=32` by +0.8 pp on `internet/val`
+  (+0.6 pp macro-F1, capture McNemar `5/8` `p = 0.581`) and +2.3 pp on
+  `internet_renders/test` (89.9 % vs. 87.6 %).
+
+**Result 2: Own 54 test sheet photos (171 crops, 19 original parts, `touching_v1` YOLO):**
+
+| Model | Classes | Width | Raw CNN `top1` / `top1_k` / `photo` | With `SizePrior` `top1` / `top3` / `top1_k` / `photo` | New-class FP (`A / B / C / st1`) |
+|---|---:|---:|---|---|---|
+| `cpdo6z5r` *(Stage 1 default, seed 0)* | 41 | 32 | `0.637 / 0.655 / 0.704` | **`0.789 / 0.959 / 0.813 / 0.833`** | 10 (`0 / 0 / 0 / 10`) |
+| Stage 1 *(3-seed mean, `cpdo/vjre/empg`)* | 41 | 32 | `0.616 / 0.639 / 0.698` | `0.764 / 0.957 / 0.784 / 0.846` | 7.7 (`0 / 0 / 0 / 7.7`) |
+| `sy1qfo9s` *(Stage 2, seed 0)* | 79 | 32 | `0.579 / 0.678 / 0.704` | `0.708 / 0.947 / 0.772 / 0.852` | 15 (`A=2, B=1, C=1, st1=11`) |
+| **`805swy98`** *(Stage 2 default, seed 0)* | 79 | 48 | `0.608 / 0.673 / 0.741` | **`0.731 / 0.942 / 0.778 / 0.833`** | 13 (`A=1, B=4, C=1, st1=7`) |
+
+- `photo_top1` is unchanged (`805swy98` 0.833 vs. `cpdo6z5r` 0.833, McNemar
+  `2/2` `p = 1.000`; `sy1qfo9s` 0.852, McNemar `1/2` `p = 1.000`).
+- Without `SizePrior`, both Stage 2 models beat all three Stage 1 seeds on
+  `top1_k` (0.673–0.678 vs. 0.626–0.655, +3–4 pp), reflecting native
+  `touching_v1` training masks and richer shape features.
+- With `SizePrior`, only **6 of 171 crops (3.5 %)** in `805swy98` fall into any
+  of the 38 new Stage 2 classes: Package A `1` (`3010 → 3659` arch 1×4),
+  Package B `4` (`44728` bracket 2×, `87544` panel 1×, `60592` window 1×),
+  Package C `1` (`3005 → 10928` gear 8t). **32 of 38 new parts cause 0/171 FP.**
+  20 of 46 remaining errors (43 %) are still single-view brick-vs-plate pairs
+  (`3003 → 3022`, `3004 → 3023`, `3009 → 3666`).
+- **Live 4-view 9-brick desk pile (`quad10`):** `805swy98` matches `cpdo6z5r`
+  at **7/9** right (recovers the half-buried `3023`, misses `3010 → 3659` and
+  `3002 → 6215`); `sy1qfo9s` gets 6/9.
+- **3-seed ensemble check on Stage 1 (deciding against extra seeds for now):**
+  averaging logits of the three Stage 1 seeds (`cpdo6z5r`, `vjrecgoe`,
+  `empgx48p`) on the 54 test photos lifts raw CNN top-1 from 0.616 mean to
+  0.655 (+3.9 pp), but with `SizePrior` only gives 0.784 (`photo_top1` 0.833)
+  vs. 0.789 for `cpdo6z5r` alone — `SizePrior` already filters most random
+  single-seed CNN outliers while systematic brick-vs-plate errors remain.
+
+**Conclusion:**
+
+- Expanding from 41 to 79 parts with `width=48` (`805swy98`, 2.66M params)
+  reaches **94.9 % top-1 / 98.5 % capture top-1** on `internet/val` across all
+  79 parts (94.5–96.8 % on the new groups) with zero `photo_top1` loss on our
+  54 test photos (0.833, McNemar `p = 1.0`) and 7/9 on the live 4-view pile,
+  at a −3.3 pp cost in unrestricted single-view per-crop top-1 against the
+  Stage 1 mean (only 6/171 FP into the 38 new classes).
+- Adopted **`805swy98`** as the new default `models/shape.pt` alongside the
+  79-part splits and 154-row `data/reference/part_sizes.csv`.
 
 ## 2026-12-20 (3): Synthetic touching-brick YOLO (`touching_v1`) and ArUco fallback
 

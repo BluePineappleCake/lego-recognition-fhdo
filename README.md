@@ -35,7 +35,7 @@ Photo → Find bricks → Shape (CNN) + Colour → Inventory → "What can I bui
 |---|---|---|---|
 | Capture | We photograph the bricks | Bricks on a printed capture sheet (template v2) with 4 ArUco markers, so every photo can be warped flat to the same scale (8 px/mm) | **in use**: 246 sheet photos of 19 parts |
 | Find bricks | Each brick is found and cut out | A YOLO-seg model (`touching_v1`) with one class "brick", trained by us from scratch on 162 hand-corrected sheets + 500 synthetic touching-brick sheets (the old colour threshold is in the Git tag `v1-legacy`) | **in use** on separated bricks and small touching clusters; dense piles still open |
-| Shape | Each cut-out gets a part number, e.g. 3001 = brick 2×4 | CNN on greyscale cut-outs, trained on internet photos and renders plus our own renders (41 standard parts); a multi-pose LDraw-calibrated size prior (flat + side-lying mm) weighs the answer; optional `--side` 2-view fusion recovers brick height | **in use**: 41 parts (93.6 % internet val on training masks, 76.4 % mean / 78.9 % default single-view and 84.6 % per photo on shadow-free `touching_v1` sheet test), see [Where we are](#where-we-are) |
+| Shape | Each cut-out gets a part number, e.g. 3001 = brick 2×4 | CNN on greyscale cut-outs, trained on internet photos and renders plus our own renders (79 LEGO parts); a multi-pose LDraw-calibrated size prior (flat + side-lying mm) weighs the answer; optional `--side` multi-view fusion recovers brick height | **in use**: 79 parts (94.9 % internet val / 98.5 % per capture, 73.1 % single-view and 83.3 % per photo on shadow-free `touching_v1` sheet test), see [Where we are](#where-we-are) |
 | Colour | Each brick gets a LEGO colour | White balance with the grey card, then the nearest measured LEGO colour (CIEDE2000) | **in use**: `legorec.colour` + initial 8 measured colours in `data/reference/lego_colours.csv` (more colours & separate-session eval still open) |
 | Inventory | Everything is counted | Part, colour, count + confidence | planned |
 | Sets | We compare the inventory with official sets | Coverage and missing parts per set, using Rebrickable part lists | planned |
@@ -56,7 +56,7 @@ photos without the size prior (84 % with it), see the
 
 ## Where we are
 
-From the [experiment log](docs/experiments.md) (last entry: 2026-12-20):
+From the [experiment log](docs/experiments.md) (last entry: 2026-12-21):
 
 - **Whole pipeline on our own photos:** YOLO-seg (`touching_v1`, trained from
   scratch on all 162 hand-corrected shadow-free train photos plus 500
@@ -64,15 +64,15 @@ From the [experiment log](docs/experiments.md) (last entry: 2026-12-20):
   mAP50-95 (**0.887** Box mAP50-95, **0.933** median IoU, **0 FP**) on the
   unseen `cvat_A` hand-corrected test set and separates touching clusters
   (4/4 masks on a live 4-brick touching cluster where `clean162_base` merged
-  all 4 into one blob). Paired with the `m2`-retrained 41-part Stage 1 shape
-  model (`shape_stage1`, 3 seeds) and the refitted multi-pose LDraw-calibrated
-  size prior, the pipeline reaches **93.6 %** top-1 (**97.9 %** per capture)
-  on `internet/val` (with its training masks), **76.4 %** mean (**78.9 %**
-  top-1 / **95.9 %** top-3 / **83.3 %** per photo for default `cpdo6z5r`) on
-  single top-down shadow-free test photos (where over half of remaining errors
-  are upright same-footprint brick vs. plate), and includes a relaxed ArUco
-  fallback for blurry far markers on angled `--side` photos. Default model:
-  `cpdo6z5r` (best of the three `m2` Stage 1 seeds on `internet/val` macro-F1).
+  all 4 into one blob). Paired with the 79-part Stage 2 shape model
+  (`shape_stage2_w48`, `width=48`, trained on `touching_v1` `m2` masks) and the
+  154-row multi-pose LDraw-calibrated size prior, the pipeline reaches
+  **94.9 %** top-1 (**98.5 %** per capture, **0.943** macro-F1) across all 79
+  parts on `internet/val`, **73.1 %** top-1 / **94.2 %** top-3 / **83.3 %** per
+  photo on single top-down shadow-free test photos (same `photo_top1` as Stage
+  1, McNemar `p = 1.0`, with only 6/171 false positives into the 38 new parts),
+  and includes a relaxed ArUco fallback plus multi-side view fusion (`--side`)
+  for angled photos. Default model: `805swy98` (79 parts, `width=48`).
 - **The sheet gives the size:** every brick is measured in mm (long and short
   side). Weighing the CNN's answer with that size lifts our photos from about
   56 % to 82–84 %, without any training.
@@ -165,7 +165,7 @@ pytest   # all tests should pass; without PyTorch a few are skipped. No dataset 
 The data is **not** in this repository. [`data/README.md`](data/README.md)
 shows the folder layout and how to download everything.
 
-- **Training data for the team's model:** photos and renders of 41 parts
+- **Training data for the team's model:** photos and renders of 79 parts
   from the [TU Gdańsk LEGO set](https://mostwiedzy.pl/en/open-research-data/lego-bricks-for-training-classification-network,202309140842198941751-0)
   into `data/raw/internet/`, and our own renders into `data/raw/own_renders/`.
   Which folders and how to name them: [`data/README.md`](data/README.md),
@@ -193,14 +193,16 @@ images:
 
 | Source (`train_on`) | Folder | Parts |
 |---|---|---|
-| `internet_photos` | `data/raw/internet/photos/` | 41 |
-| `internet_renders` | `data/raw/internet/renders/` | 41 |
+| `internet_photos` | `data/raw/internet/photos/` | 79 |
+| `internet_renders` | `data/raw/internet/renders/` | 79 |
 | `own_renders` | `data/raw/own_renders/` (`scripts/render_ldraw.py`) | 3 so far |
 | `own_photos` | bricks on our sheet photos, only the parts in `own_photo_parts` | e.g. 4073 |
 
-The team's current default model uses **`configs/shape_stage1.yaml`** (41
-standard parts: our 19 original parts + 22 common bricks, plates, tiles and
-slopes; `configs/shape_internet_own.yaml` keeps the 19-part baseline config).
+The team's current default model uses **`configs/shape_stage2_w48.yaml`** (79
+parts: 41 Stage 1 parts + 38 plates, jumpers, tiles, cones/dishes, slopes,
+arches, clips/panels, and basic Technic beams/gears, with `width=48`;
+`configs/shape_stage1.yaml` and `configs/shape_internet_own.yaml` keep the 41-
+and 19-part baseline configs).
 Its training images are cut out by the YOLO brick finder, the same way as the
 sheet photos later (where YOLO finds nothing, by `brick_mask`).
 
@@ -241,19 +243,19 @@ $env:WANDB_ENTITY="lego-fhdo"   # cmd: set WANDB_ENTITY=lego-fhdo   macOS/Linux:
 If that does not work, something is broken, and a long run would be wasted.
 
 ```powershell
-python scripts/train_shape.py --config configs/shape_stage1.yaml --sanity
+python scripts/train_shape.py --config configs/shape_stage2_w48.yaml --sanity
 # last line: "[sanity] loss on that batch after training 0.0... (should be ~0)"
 ```
 
 **Real runs:**
 
 ```powershell
-python scripts/train_shape.py --config configs/shape_stage1.yaml           # the team's 41-part model
-python scripts/train_shape.py --config configs/shape_stage1.yaml --seed 1  # the same, seed 1
+python scripts/train_shape.py --config configs/shape_stage2_w48.yaml           # the team's 79-part model (width=48)
+python scripts/train_shape.py --config configs/shape_stage2_w48.yaml --seed 1  # the same, seed 1
 ```
 
-One run of `shape_stage1` takes about 20 minutes on an RTX 4080 (30 epochs of
-~142,000 images; once the YOLO preprocessing cache is built). New renders in
+One run of `shape_stage2_w48` takes about 60 minutes on an RTX 4080 (30 epochs
+of ~236,000 images; once the YOLO preprocessing cache is built). New renders in
 `data/raw/own_renders/` or new sheet photos are added to their split files
 automatically; commit those files afterwards.
 
@@ -304,13 +306,13 @@ python scripts/find_bricks.py photo.jpg --no-colour          # skip colour step
 - The part numbers come from `models/shape.pt` (or `--shape-model`), weighed
   by the measured size of every brick in mm (the **size prior**, table
   `data/reference/part_sizes.csv`). `--no-size-prior` switches it off. After
-  new sheet photos, rebuild the 41-part multi-pose table with
+  new sheet photos, rebuild the 79-part multi-pose table with
   `python scripts/size_check.py --ldraw <path-to-ldraw>` and commit it.
 
 To evaluate shape models on real photos:
 
 ```powershell
-python scripts/eval_own.py --size-prior --models models/shape_cpdo6z5r.pt  # whole pipeline, our test photos
+python scripts/eval_own.py --size-prior --models models/shape_805swy98.pt  # whole pipeline, our test photos
 python scripts/eval_internet.py                                            # internet photos, val split
 ```
 
@@ -358,12 +360,13 @@ once and copy it to `models/shape.pt`:
 
 ```powershell
 python -c "import wandb; wandb.Api().artifact('lego-fhdo/lego-recognition/shape-cnn:default').download('models')"
-copy models\shape_cpdo6z5r.pt models\shape.pt   # macOS/Linux: cp models/shape_cpdo6z5r.pt models/shape.pt
+copy models\shape_805swy98.pt models\shape.pt   # macOS/Linux: cp models/shape_805swy98.pt models/shape.pt
 ```
 
-The downloaded file is called `shape_<run id>.pt`; `cpdo6z5r` is the run of the
-current default (`shape_stage1`, 41 parts, `m2`-guarded `clean162_base` masks,
-chosen on 2026-12-20; previous defaults: `89lln462`, `ok1tq8ks`).
+The downloaded file is called `shape_<run id>.pt`; `805swy98` is the run of the
+current default (`shape_stage2_w48`, 79 parts, `width=48`, `touching_v1` `m2`
+masks, chosen on 2026-12-21; previous defaults: `cpdo6z5r`, `89lln462`,
+`ok1tq8ks`).
 
 ## Colour
 
@@ -510,7 +513,7 @@ All files, by pipeline step:
 | Train / val / test | *Train*: the model learns from it. *Val*: we use it to choose (best epoch, settings). *Test*: only for the final number. |
 | Frozen test set | A test set that never changes and is never used for decisions. We do not have one yet: the test split of `sheets.csv` comes from the same sessions as train and val. |
 | Crop | The cut-out of one brick, scaled to 96 × 96 grey pixels. This is what the CNN sees. |
-| Baseline | The team's current default config (`configs/shape_stage1.yaml`, 41 parts; the earlier 19-part baseline is `configs/shape_internet_own.yaml`). |
+| Baseline | The team's current default config (`configs/shape_stage2_w48.yaml`, 79 parts; earlier baselines are `configs/shape_stage1.yaml` and `configs/shape_internet_own.yaml`). |
 | Top-1 / top-3 accuracy | Share of images where the right part is the model's first guess / among its three best guesses. |
 | Macro-F1 | The F1 score of every part, averaged, so every part counts the same. Used to pick the best epoch. |
 | pp | Percentage points: from 94.45 % to 92.35 % is -2.1 pp. |
