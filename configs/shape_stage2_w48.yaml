@@ -1,0 +1,11 @@
+# Stage 2 expansion (79 LEGO parts) with a wider SmallCNN backbone (width=48,
+# ~2.6M params vs 1.2M at width=32) to test whether 79 classes benefit from
+# extra capacity.
+size: 96
+width: 48
+train_on: [internet_photos, internet_renders, own_renders, own_photos]
+own_photo_parts: ["4073"]
+select_on: internet_photos
+real_repeat: 8
+epochs: 30
+tags: [stage2-79-w48, contrast, yolo-mask]

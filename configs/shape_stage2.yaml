@@ -1,0 +1,14 @@
+# Stage 2 expansion: 79 LEGO parts (41 Stage 1 + 38 from TU Gdansk:
+# 20 classic plates/tiles/round/cones/arches/slopes, 9 clips/brackets/panels/window,
+# 9 basic Technic beams and gears).
+#
+# Same architecture and training schedule as shape_stage1.yaml (width=32) so the
+# effect of expanding from 41 to 79 classes is measured with no other confounders.
+size: 96
+width: 32
+train_on: [internet_photos, internet_renders, own_renders, own_photos]
+own_photo_parts: ["4073"]
+select_on: internet_photos
+real_repeat: 8
+epochs: 30
+tags: [stage2-79, contrast, yolo-mask]

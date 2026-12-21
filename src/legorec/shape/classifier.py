@@ -16,28 +16,39 @@ brick in mm weighs the answer (docs/experiments.md, 2026-11-21: ~56 % ->
 ~83 % on our test photos). For single images (unknown scale) use a classifier
 without it: load_classifier(size_prior=None).
 
-Confidences are softmax probabilities (0..1). They are not calibrated yet: on
-real photos the model can be wrong with 70-80 %.
+Confidences are softmax probabilities (0..1). When `data/reference/calibration.json`
+is present (fitted on val sheet photos by `scripts/calibrate.py`), `load_classifier`
+scales the fused scores so confidences stay close to real-sheet accuracy.
 """
 
+import json
 import warnings
 from pathlib import Path
 
 import numpy as np
 import torch
 
-from legorec.paths import shape_model_path
+from legorec.paths import REPO_ROOT, shape_model_path
 from legorec.shape.augment import normalize
 from legorec.shape.model import SmallCNN, check_supported, load_checkpoint
 from legorec.shape.preprocess import PREPROCESS_VERSION, preprocess_crop
 from legorec.shape.size_prior import TABLE, SizePrior
 from legorec.types import BrickCrop
 
+CALIBRATION = REPO_ROOT / "data" / "reference" / "calibration.json"
+
+
+def load_calibration(path: str | Path | None = None) -> tuple[float, float]:
+    """Read (cnn_scale, prior_scale) fitted by scripts/calibrate.py."""
+    data = json.loads(Path(path or CALIBRATION).read_text(encoding="utf-8"))
+    return float(data["cnn_scale"]), float(data["prior_scale"])
+
 
 def load_classifier(
     checkpoint: str | Path | None = None,
     device: str | None = None,
     size_prior="auto",
+    calibration="auto",
 ) -> "ShapeClassifier":
     """The team's shape model, ready to use.
 
@@ -46,6 +57,10 @@ def load_classifier(
     device: "cuda" or "cpu", default: the GPU if there is one
     size_prior: "auto" (default): the table data/reference/part_sizes.csv if it
         exists. None: off (for images that are not from a sheet photo).
+    calibration: "auto" (default): load cnn_scale and prior_scale from
+        data/reference/calibration.json when size_prior is on and the file
+        exists. None: uncalibrated (1.0, 1.0). Or a (cnn_scale, prior_scale)
+        pair or path to a JSON file.
     """
     checkpoint = Path(checkpoint or shape_model_path())
     if not checkpoint.exists():
@@ -58,7 +73,25 @@ def load_classifier(
         device = "cuda" if torch.cuda.is_available() else "cpu"
     if size_prior == "auto":
         size_prior = SizePrior.load() if TABLE.exists() else None
-    return ShapeClassifier(checkpoint, device=device, size_prior=size_prior)
+    if calibration == "auto":
+        scales = (
+            load_calibration(CALIBRATION)
+            if size_prior is not None and CALIBRATION.exists()
+            else (1.0, 1.0)
+        )
+    elif calibration is None:
+        scales = (1.0, 1.0)
+    elif isinstance(calibration, (str, Path)):
+        scales = load_calibration(calibration)
+    else:
+        scales = (float(calibration[0]), float(calibration[1]))
+    return ShapeClassifier(
+        checkpoint,
+        device=device,
+        size_prior=size_prior,
+        cnn_scale=scales[0],
+        prior_scale=scales[1],
+    )
 
 
 class ShapeClassifier:
@@ -72,7 +105,18 @@ class ShapeClassifier:
         crops of a sheet photo (known px per mm).
     """
 
-    def __init__(self, checkpoint: str | Path, device: str = "cpu", size_prior=None):
+    def __init__(
+        self,
+        checkpoint: str | Path,
+        device: str = "cpu",
+        size_prior=None,
+        cnn_scale: float = 1.0,
+        prior_scale: float = 1.0,
+    ):
+        if cnn_scale <= 0 or prior_scale <= 0:
+            raise ValueError(
+                f"cnn_scale and prior_scale must be positive ({cnn_scale}, {prior_scale})"
+            )
         saved = load_checkpoint(checkpoint, device)
         check_supported(saved)
         _warn_if_other_preprocessing(saved, checkpoint)
@@ -87,6 +131,8 @@ class ShapeClassifier:
         self.model.to(device).eval()
         self.device = device
         self.size_prior = size_prior
+        self.cnn_scale = float(cnn_scale)
+        self.prior_scale = float(prior_scale)
 
     def predict(self, crops: list[BrickCrop]) -> list[tuple[str, float]]:
         """The most likely part of every crop, e.g. [("3001", 0.93), ("3022", 0.71)]."""
@@ -106,9 +152,11 @@ class ShapeClassifier:
     def scores(self, crops: list[BrickCrop]) -> np.ndarray:
         """Raw scores (N crops x parts), with the size prior if there is one.
         For evaluations that need every score; softmax gives probabilities."""
-        scores = self.scores_raw(crops)
+        scores = self.cnn_scale * self.scores_raw(crops)
         if self.size_prior is not None and crops:
-            scores = scores + self.size_prior.log_likelihood(crops, self.parts)
+            scores = scores + self.prior_scale * self.size_prior.log_likelihood(
+                crops, self.parts
+            )
         return scores
 
     def scores_raw(self, crops: list[BrickCrop]) -> np.ndarray:
@@ -158,8 +206,11 @@ class ShapeClassifier:
             fused[has_side] = (1.0 - side_weight) * fused[has_side] + side_weight * (
                 sums[has_side] / counts[has_side, None]
             )
+        fused = self.cnn_scale * fused
         if self.size_prior is not None:
-            fused = fused + self.size_prior.log_likelihood(crops, self.parts)
+            fused = fused + self.prior_scale * self.size_prior.log_likelihood(
+                crops, self.parts
+            )
         probs = torch.from_numpy(fused).softmax(dim=1)
         top_probs, top_indices = probs.max(dim=1)
         return [
