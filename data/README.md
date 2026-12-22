@@ -199,8 +199,8 @@ it like new renders (this changes with
 update this sentence then). Never regenerate it.
 **Careful with the shape classifier**: a split by photo lets the model learn
 the session (background, light) instead of the part. `own_photo_parts` in a
-training config does exactly that for parts without internet data (4073):
-on those parts, the numbers of `eval_own.py` are too optimistic.
+training config does exactly that for parts without internet data (4073), and
+`configs/shape_finetune_own.yaml` for all 19 photographed parts: on those parts, the numbers of `eval_own.py` are too optimistic.
 
 No frozen test set yet: a new photo session, split by session, will become
 `data/splits/test.csv`. Never train or tune on it; changes only after a team

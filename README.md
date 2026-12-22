@@ -171,7 +171,7 @@ shows the folder layout and how to download everything.
   Which folders and how to name them: [`data/README.md`](data/README.md),
   sections 2b and 2d.
 - **Our own photos (finding bricks and evaluation):** sheet photos in a
-  private Kaggle dataset. The shape model only uses `own_photo_parts` (4073)
+  private Kaggle dataset. The default shape model only uses `own_photo_parts` (4073)
   from the train split; YOLO trains on their train split and picks its best
   epoch on val; the size table (`data/reference/part_sizes.csv`) is measured
   on train. Only their test split is unseen.
@@ -253,6 +253,16 @@ python scripts/train_shape.py --config configs/shape_stage2_w48.yaml --sanity
 python scripts/train_shape.py --config configs/shape_stage2_w48.yaml           # the team's 79-part model (width=48)
 python scripts/train_shape.py --config configs/shape_stage2_w48.yaml --seed 1  # the same, seed 1
 ```
+
+**Fine-tune on our own photos** (a variant to compare with, not the default
+model, see the [experiment log](docs/experiments.md), 2026-12-22):
+
+```powershell
+python scripts/train_shape.py --config configs/shape_finetune_own.yaml
+```
+
+It starts from the checkpoint named in `init_from` (`models/shape_805swy98.pt`)
+instead of random weights and needs a few minutes on an RTX 4080.
 
 One run of `shape_stage2_w48` takes about 60 minutes on an RTX 4080 (30 epochs
 of ~236,000 images; once the YOLO preprocessing cache is built). New renders in

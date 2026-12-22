@@ -3,6 +3,7 @@
     python scripts/train_shape.py --config configs/shape_internet_own.yaml --sanity
     python scripts/train_shape.py --config configs/shape_internet_own.yaml
     python scripts/train_shape.py --config configs/shape_internet_own.yaml --seed 1
+    python scripts/train_shape.py --config configs/shape_finetune_own.yaml  # fine-tune
 
 --internet-data: folder with photos/ and renders/ of the internet dataset
     (default: data/raw/internet). If photos/ is missing and not in train_on,
@@ -36,7 +37,12 @@ from legorec.paths import MODELS_DIR
 from legorec.segment.single import mask_tag
 from legorec.shape.augment import augment_batch, denormalize
 from legorec.shape.batches import Batches
-from legorec.shape.model import SmallCNN, load_checkpoint, save_checkpoint
+from legorec.shape.model import (
+    SmallCNN,
+    load_checkpoint,
+    load_start_weights,
+    save_checkpoint,
+)
 from legorec.shape.preprocess import PREPROCESS_VERSION
 from legorec.shape.training import (
     TrainConfig,
@@ -149,10 +155,13 @@ def load_data(config: TrainConfig, internet_data, device):
     """
     roots = dict.fromkeys(["internet_photos", "internet_renders"], internet_data)
     data = load_training_data(config, roots)
-    train_arrays = combine_train(data, config.train_on, config.real_repeat)
+    train_arrays = combine_train(
+        data, config.train_on, config.real_repeat, config.own_repeat
+    )
     print(
         f"[data] train on {', '.join(config.train_on)}: {len(train_arrays[1])} "
-        f"images (photos {config.real_repeat}x), {len(data.parts)} classes"
+        f"images (photos {config.real_repeat}x, own photos {config.own_repeat}x), "
+        f"{len(data.parts)} classes"
     )
     train = Batches(*train_arrays, device, config.batch_size, shuffle=True)
     vals = {
@@ -253,6 +262,9 @@ def main():
     log_sample_images(train_arrays, data, device, config)
 
     model = SmallCNN(len(data.parts), config.width, config.dropout).to(device)
+    if config.init_from:
+        load_start_weights(model, MODELS_DIR / config.init_from, data.parts)
+        print(f"[init] weights of {config.init_from}")
     run.summary["params"] = sum(p.numel() for p in model.parameters())
 
     if args.sanity:  # the same batch 50 times: can the model learn at all?

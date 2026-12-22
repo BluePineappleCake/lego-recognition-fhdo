@@ -10,6 +10,7 @@ Unknown term? See [How to read this log](#how-to-read-this-log).
 
 **Contents:** [Where we stand](#where-we-stand) ·
 [How to read this log](#how-to-read-this-log) ·
+[2026-12-22](#2026-12-22-fine-tuning-on-our-own-sheet-photos) ·
 [2026-12-21](#2026-12-21-stage-2-class-expansion-41--79-parts-and-width48-backbone) ·
 [2026-12-20 (3)](#2026-12-20-3-synthetic-touching-brick-yolo-touching_v1-and-aruco-fallback) ·
 [2026-12-20 (2)](#2026-12-20-2-multi-pose-ldraw-calibrated-sizeprior) ·
@@ -30,7 +31,7 @@ Unknown term? See [How to read this log](#how-to-read-this-log).
 
 ## Where we stand
 
-State after the entry of 2026-12-21. Please update this section when you
+State after the entry of 2026-12-22. Please update this section when you
 add an entry.
 
 Since 2026-11-21 `main` only keeps the team's training pipeline (now
@@ -191,9 +192,18 @@ only.
     (3.5 %) crops land in the 38 new classes (32 of 38 cause 0/171 FP). On the
     live 4-view 9-brick desk pile (`quad10`), `805swy98` matches `cpdo6z5r` at
     7/9 right. Default model since 2026-12-21: `805swy98` (79 parts, `width=48`).
+22. Fine-tuning `805swy98` on the own train photos of all 19 parts
+    (`configs/shape_finetune_own.yaml`, 3 seeds) lifts own `val` from 0.713 to
+    0.877 top-1 (`[0.862, 0.897]`, with `SizePrior`) and costs 0.5–0.8 pp on
+    `internet/val`. The gain is only in session `IMG_3415-3577` (0.65 → 0.88);
+    `IMG_8817-8922` stays at 0.88. In a check across sessions, parts without
+    own photos got worse. Not the default: needs a new session first.
 
 **Open**
 
+- [ ] Evaluate the fine-tuned models (`773ry4ov`, `mh7qjhqt`, `dabeovu1`) on
+      a new session with other bricks before one becomes the default
+      (2026-12-22).
 - [x] Seeds 0–3 for baseline and size feature on the current code
       (2026-11-11).
 - [x] Contrast stretch seeds 0–2 (2026-11-18 (2); contrast stretch is default
@@ -305,6 +315,56 @@ Code versions in the column *Code*:
 | clean162 + m2 | 162/162 hand-corrected YOLO train labels, 3-marker fallback, `--side` 2-view fusion ([#72](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/72)), `MASK_VERSION = 2` background-mask check in `single.py` ([#73](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/73)), multi-pose `SizePrior.fit_multipose()` replacing `fill_from_nominal()` ([#74](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/74), [#75](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/75)). |
 | touching + aruco | Synthetic touching-brick YOLO (`touching_v1`) as `models/bricks_yolo.pt`, refitted `data/reference/part_sizes.csv`, and relaxed CLAHE + unsharp ArUco fallback in `sheet.py` (`_detect_markers`). |
 | stage2-79 | Exclusive brick masks, side-mask quality gate, occlusion-aware `SizePrior`, multi-side fusion ([#79](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/79), [#80](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/80)), and 79-part Stage 2 splits / configs / `part_sizes.csv`. Current code. |
+
+## 2026-12-22: Fine-tuning on our own sheet photos
+
+**Question:** The default model reaches 94.9 % on `internet/val` but only
+about 73 % per brick on our own photos, and it has seen own photos of `4073`
+only. How much does a short fine-tuning on our own train photos bring?
+
+**Setup:** [`configs/shape_finetune_own.yaml`](../configs/shape_finetune_own.yaml)
+with the new settings `init_from` (start from `805swy98`) and `own_repeat`.
+Training images: 505 own bricks of 19 parts (158 train photos, 27x) and 13,646
+internet photos (1x), so about half of every batch is ours. 3 epochs, peak
+learning rate 3e-4, best epoch by macro-F1 on own `val`. Seeds 0–2:
+`773ry4ov`, `mh7qjhqt`, `dabeovu1` (W&B offline). YOLO, `part_sizes.csv` and
+the calibration are unchanged.
+
+**Result 1: own `val` (27 photos, 87 bricks), whole pipeline.** The test split
+was not used.
+
+| Model | CNN only `top1` | With `SizePrior` `top1` / `top3` / `photo_top1` / `mF1` | `internet/val` top-1 |
+|---|---:|---:|---:|
+| `805swy98` (default) | 0.598 | 0.713 / 0.989 / 0.889 / 0.644 | 0.949 |
+| `773ry4ov` (seed 0) | 0.874 | 0.862 / 1.000 / 0.963 / 0.874 | 0.942 |
+| `mh7qjhqt` (seed 1) | 0.862 | 0.897 / 1.000 / 0.963 / 0.907 | 0.944 |
+| `dabeovu1` (seed 2) | 0.885 | 0.874 / 1.000 / 1.000 / 0.879 | 0.941 |
+
+- By session: `IMG_3415-3577` 0.65 → 0.88, `IMG_8817-8922` 0.88 → 0.88.
+- Bricks gain most (`3001` and `3003` 0.33 → 0.83). Some plates lose
+  (`3710` 1.00 → 0.86, `3623` 1.00 → 0.67), but with 2–7 crops each.
+- Per photo, the difference is not significant (seed 0, McNemar 3/1,
+  p = 0.625).
+
+**Result 2: check across sessions** (trial version of the same idea: 600
+steps, half own bricks, rare parts drawn more often, BatchNorm frozen;
+trained on train + val of one session, evaluated on train + val of the other,
+top-1 with `SizePrior`, range over 3 seeds):
+
+| Trained on → evaluated on | All parts | Only parts with own photos in training |
+|---|---|---|
+| `IMG_3415-3577` → `IMG_8817-8922` | 0.799 → 0.736–0.761 (159 crops) | 0.800 → 0.800–0.833 (30 crops) |
+| `IMG_8817-8922` → `IMG_3415-3577` | 0.598 → 0.596–0.607 (433 crops) | 0.586 → 0.929–0.957 (70 crops) |
+
+**Conclusion:** Own photos help the parts that are on them, but parts without
+own photos can get worse on the sheet: 60 of our 79 parts have none. The `val`
+numbers are too optimistic, because train and `val` come from the same
+sessions and probably show some of the same bricks. `805swy98` stays the
+default. The fine-tuned models are a separate variant: they no longer answer
+how far we get without own photos.
+
+**Open:** a new session with other bricks and more of the 60 parts; fit the
+calibration again (`scripts/calibrate.py --model`) if one of them is adopted.
 
 ## 2026-12-21: Stage 2 class expansion (41 → 79 parts) and `width=48` backbone
 
