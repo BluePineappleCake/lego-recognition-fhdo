@@ -141,6 +141,20 @@ def usable_checkpoints(checkpoints) -> list[Path]:
     return usable
 
 
+def load_start_weights(model, path, parts: list[str]) -> None:
+    """Fine-tuning: copy the weights of a checkpoint into `model`.
+
+    Output i of the network means parts[i], so the checkpoint must know the
+    same parts in the same order. Otherwise the answers would be mixed up.
+    """
+    saved = load_checkpoint(path)
+    check_supported(saved)
+    if list(saved["parts"]) != list(parts):
+        differ = sorted(set(saved["parts"]) ^ set(parts))
+        raise ValueError(f"{path} was trained on other parts, different: {differ}")
+    model.load_state_dict(saved["model"])
+
+
 def load_checkpoint(path, device: str = "cpu") -> dict:
     """Read a checkpoint written by save_checkpoint.
 

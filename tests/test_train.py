@@ -5,7 +5,7 @@ torch = pytest.importorskip("torch")
 
 from legorec.paths import REPO_ROOT
 from legorec.shape.batches import Batches
-from legorec.shape.model import SmallCNN
+from legorec.shape.model import SmallCNN, load_start_weights, save_checkpoint
 from legorec.shape.training import TrainConfig, evaluate, overfit_one_batch, train_epoch
 
 
@@ -90,16 +90,33 @@ def test_photos_are_repeated_and_appended():
 
     renders = (np.zeros((5, 4, 4), np.uint8), [0] * 5)
     photos = (np.full((2, 4, 4), 7, np.uint8), [1, 2])
+    own = (np.full((1, 4, 4), 9, np.uint8), [2])
     sources = {
         "internet_renders": {"train": renders},
         "internet_photos": {"train": photos},
+        "own_photos": {"train": own},
     }
     data = TrainData(sources, ["a", "b", "c"], {}, {})
-    x, y = combine_train(data, ["internet_renders", "internet_photos"], repeat=3)
+    x, y = combine_train(data, list(sources), repeat=3, own_repeat=4)
 
-    assert x.shape == (11, 4, 4) and len(y) == 11
-    assert y == [0] * 5 + [1, 2] * 3
-    assert (x[5:] == 7).all() and (x[:5] == 0).all()
+    assert x.shape == (15, 4, 4) and len(y) == 15
+    assert y == [0] * 5 + [1, 2] * 3 + [2] * 4
+    assert (x[:5] == 0).all() and (x[5:11] == 7).all() and (x[11:] == 9).all()
+
+
+def test_fine_tuning_starts_from_the_checkpoint_of_the_same_parts(tmp_path):
+    path = tmp_path / "shape_test.pt"
+    config = {"size": 32, "width": 8, "dropout": 0.3}
+    trained = SmallCNN(2, width=8)
+    save_checkpoint(path, trained, ["3001", "3005"], {}, config, "")
+
+    model = SmallCNN(2, width=8)
+    load_start_weights(model, path, ["3001", "3005"])
+    for name, weights in trained.state_dict().items():
+        assert torch.equal(model.state_dict()[name], weights)
+
+    with pytest.raises(ValueError, match="other parts"):  # same parts, other order
+        load_start_weights(model, path, ["3005", "3001"])
 
 
 def test_missing_internet_folder_is_skipped(tmp_path):

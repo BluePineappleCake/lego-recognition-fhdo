@@ -44,6 +44,9 @@ class TrainConfig:
     # val split that picks the best epoch (default: the first of train_on)
     select_on: str | None = None
     real_repeat: int = 8  # how often every real photo is used per epoch
+    own_repeat: int | None = None  # the same for own_photos (default: real_repeat)
+    # fine-tuning: start from this checkpoint in models/ instead of random weights
+    init_from: str | None = None
     seed: int = 0
     project: str = "lego-recognition"  # W&B project
     tags: list[str] = field(default_factory=list)
@@ -76,6 +79,8 @@ class TrainConfig:
         self.own_photo_parts = [str(part) for part in self.own_photo_parts]
         if self.select_on is None:
             self.select_on = self.train_on[0] if self.train_on else None
+        if self.own_repeat is None:
+            self.own_repeat = self.real_repeat
 
     def check(self) -> None:
         """Settings that cannot work together are an error before any data loads."""

@@ -1,7 +1,7 @@
 """Where the training images come from, preprocessed and cached.
 
     data = load_training_data(config)   # every source of config.train_on
-    x, y = combine_train(data, config.train_on, config.real_repeat)
+    x, y = combine_train(data, config.train_on, config.real_repeat, config.own_repeat)
 
 Training images come from the sources in config.train_on (see SOURCES):
 internet photos and renders, our renders and, for parts without internet
@@ -45,7 +45,7 @@ SOURCES = (
     "own_renders",  # data/raw/own_renders (scripts/render_ldraw.py)
     "own_photos",  # bricks on our sheet photos, only config.own_photo_parts
 )
-# real photos: few, so every one is used real_repeat times per epoch
+# real photos: few, so every one is used real_repeat (own_repeat) times per epoch
 PHOTO_SOURCES = {"internet_photos", "own_photos"}
 
 
@@ -252,8 +252,9 @@ def load_training_data(config: TrainConfig, roots: dict | None = None) -> TrainD
     return TrainData(sources, parts, names, hashes)
 
 
-def combine_train(data: TrainData, train_on, repeat: int):
-    """Training arrays of all train_on sources; photos `repeat` times each.
+def combine_train(data: TrainData, train_on, repeat: int, own_repeat: int):
+    """Training arrays of all train_on sources; internet photos `repeat` times
+    each, our own photos `own_repeat` times.
 
     Without repeating, a few thousand photos next to tens of thousands of
     renders would hardly matter. Repeated copies are not identical for the
@@ -262,7 +263,7 @@ def combine_train(data: TrainData, train_on, repeat: int):
     xs, ys = [], []
     for source in train_on:
         x, y = data.sources[source]["train"]
-        times = repeat if source in PHOTO_SOURCES else 1
+        times = {"internet_photos": repeat, "own_photos": own_repeat}.get(source, 1)
         xs += [x] * times
         ys += list(y) * times
     return np.concatenate(xs), ys

@@ -1,0 +1,22 @@
+# Fine-tune the team's 79-part model (805swy98, shape_stage2_w48) on our own
+# sheet photos (train split). A separate variant for comparison, not the
+# default model: it no longer measures how far we get without own photos.
+#
+# Every batch is about half own bricks (~500 x 27), half internet photos
+# (~13,600), so the parts without own photos are not forgotten. Parts we never
+# photographed can still get worse on the sheet. Judge it on a new session: val
+# comes from the same sessions as train.
+size: 96
+width: 48
+init_from: shape_805swy98.pt
+train_on: [internet_photos, own_photos]
+# every part with photos in data/raw/own_photos
+own_photo_parts: ["2654", "3001", "3002", "3003", "3004", "3005", "3009", "3010",
+  "3020", "3021", "3022", "3023", "3062b", "3622", "3623", "3666", "3710", "4073",
+  "6215"]
+select_on: own_photos
+real_repeat: 1
+own_repeat: 27
+epochs: 3
+lr: 0.0003
+tags: [finetune-own, contrast, yolo-mask]
