@@ -155,3 +155,59 @@ def test_v3_sheet_auto_detected_and_survives_missing_markers():
     assert np.allclose(
         area_partial[30 * px, 40 * px].astype(int), (40, 40, 200), atol=30
     )
+
+
+def _fake_sheet_a3():
+    """A flat A3 sheet: 10 markers (IDs 10-19), 300x207 mm brick area."""
+    from legorec.segment.sheet import AREA_MM_A3, MARKER_SIZES_MM, MARKERS_A3_MM
+
+    photo = np.full(
+        ((253 + 2 * OFFSET) * SCALE, (376 + 2 * OFFSET) * SCALE, 3), 255, np.uint8
+    )
+    aruco = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+    for i, (mx, my) in MARKERS_A3_MM.items():
+        side = MARKER_SIZES_MM[i] * SCALE
+        cx, cy = (mx + OFFSET) * SCALE, (my + OFFSET) * SCALE
+        marker = cv2.cvtColor(
+            cv2.aruco.generateImageMarker(aruco, i, side), cv2.COLOR_GRAY2BGR
+        )
+        photo[cy - side // 2 : cy + side // 2, cx - side // 2 : cx + side // 2] = marker
+    x0, x1, y0, y1 = ((v + OFFSET) * SCALE for v in AREA_MM_A3)
+    photo[y0:y1, x0:x1] = (160, 90, 30)
+    photo[y0 + 60 : y0 + 120, x0 + 60 : x0 + 180] = (40, 40, 200)  # brick at (40, 30)
+    photo[y0 + 540 : y0 + 600, x0 + 780 : x0 + 840] = (40, 40, 200)  # at (270, 190)
+    return photo
+
+
+def test_a3_sheet_is_detected_and_survives_missing_markers():
+    from legorec.segment.sheet import A3, AREA_MM_A3, MARKERS_A3_MM, sheet_info
+
+    photo = _fake_sheet_a3()
+    px = 4
+    for erased in ((), (10, 11, 12, 13, 14, 18, 16)):  # then only 3 are left
+        for i in erased:
+            mx, my = MARKERS_A3_MM[i]
+            cx, cy = (mx + OFFSET) * SCALE, (my + OFFSET) * SCALE
+            photo[cy - 45 : cy + 45, cx - 45 : cx + 45] = 255
+        assert sheet_info(photo, px)[1] == A3
+        area = brick_area(photo, px_per_mm=px)
+        x0, x1, y0, y1 = AREA_MM_A3
+        assert area.shape == ((y1 - y0) * px, (x1 - x0) * px, 3)
+        for x_mm, y_mm in ((40, 30), (270, 190)):
+            pixel = area[y_mm * px, x_mm * px].astype(int)
+            assert np.allclose(pixel, (40, 40, 200), atol=30)
+
+
+def test_a_stray_marker_of_the_other_sheet_is_ignored():
+    from legorec.segment.sheet import sheet_info
+
+    photo = _fake_sheet()
+    clean, _ = sheet_info(photo)
+    aruco = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+    stray = cv2.aruco.generateImageMarker(aruco, 15, 60)
+    photo[300:380, 300:380] = 255
+    photo[310:370, 310:370] = stray[..., None]
+
+    H, template = sheet_info(photo)
+    assert template == 2
+    assert np.allclose(H, clean)

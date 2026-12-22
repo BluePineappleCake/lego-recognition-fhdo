@@ -33,7 +33,7 @@ Photo → Find bricks → Shape (CNN) + Colour → Inventory → "What can I bui
 
 | Step | What happens | Approach | Status |
 |---|---|---|---|
-| Capture | We photograph the bricks | Bricks on a printed capture sheet (template v2) with 4 ArUco markers, so every photo can be warped flat to the same scale (8 px/mm) | **in use**: 246 sheet photos of 19 parts |
+| Capture | We photograph the bricks | Bricks on a printed capture sheet with ArUco markers, so every photo can be warped flat to the same scale (8 px/mm). Template v2, v3 (A4) and v3 A3 (PDFs in `docs/`) are told apart by their markers | **in use**: 246 sheet photos of 19 parts, all on v2; v3 not tested on real photos yet |
 | Find bricks | Each brick is found and cut out | A YOLO-seg model (`touching_v1`) with one class "brick", trained by us from scratch on 162 hand-corrected sheets + 500 synthetic touching-brick sheets (the old colour threshold is in the Git tag `v1-legacy`) | **in use** on separated bricks and small touching clusters; dense piles still open |
 | Shape | Each cut-out gets a part number, e.g. 3001 = brick 2×4 | CNN on greyscale cut-outs, trained on internet photos and renders plus our own renders (79 LEGO parts); a multi-pose LDraw-calibrated size prior (flat + side-lying mm) weighs the answer; optional `--side` multi-view fusion recovers brick height | **in use**: 79 parts (94.9 % internet val / 98.5 % per capture, 73.1 % single-view and 83.3 % per photo on shadow-free `touching_v1` sheet test), see [Where we are](#where-we-are) |
 | Colour | Each brick gets a LEGO colour | White balance with the grey card, then the nearest measured LEGO colour (CIEDE2000) | **in use**: `legorec.colour` + initial 8 measured colours in `data/reference/lego_colours.csv` (more colours & separate-session eval still open) |
@@ -409,7 +409,7 @@ for brick in find_and_name(photo, palette=palette):
    with `python scripts/measure_colours.py <colour_photos.csv> --colors data/raw/rebrickable/colors.csv`
    (or `--photos-dir <folder>` for dedicated reference photos outside `own_photos/`).
 2. Evaluate colour accuracy on a separate photo session (different day/light,
-   petrol sheet + grey card). (`GREY_CARD_MM` is set for template v2; verify on
+   petrol sheet + grey card). (The place of the card is set for every template; verify on
    new printouts with `python scripts/show_grey_card.py <photo>`.)
 
 ## Code tour

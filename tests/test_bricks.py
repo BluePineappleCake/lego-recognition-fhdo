@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from test_segment import _fake_sheet
+from test_segment import _fake_sheet, _fake_sheet_a3
 
 from legorec.segment import bricks
 from legorec.segment.bricks import bricks_on_sheet, drop_inside
@@ -92,14 +92,12 @@ def test_closest_mask_drops_detached_sliver():
 
 
 def test_side_mask_quality_gate_rejects_clipped_and_oversized():
-    from legorec.segment.sheet import AREA_MM, PX_PER_MM
     from legorec.types import BrickCrop
 
     top_mask = np.zeros((40, 40), bool)
     top_mask[10:30, 10:30] = True  # 20x20 brick
     top_crop = BrickCrop(np.zeros((40, 40, 3), np.uint8), top_mask, (100, 100, 40, 40))
-    x0_mm, _, y0_mm, _ = AREA_MM
-    ox, oy = x0_mm * PX_PER_MM + 100, y0_mm * PX_PER_MM + 100
+    ox, oy = 100, 100
     H_inv = np.eye(3, dtype=np.float64)
     ix0, iy0 = ox - 20, oy - 20
 
@@ -126,6 +124,52 @@ def test_side_mask_quality_gate_rejects_clipped_and_oversized():
     assert not bricks._good_side_mask(
         shifted, top_crop, H_inv, ix0, iy0, 40.0, 40.0, 40.0
     )
+
+
+@pytest.mark.parametrize("fake_sheet", [_fake_sheet, _fake_sheet_a3])
+def test_side_view_finds_the_same_brick_on_every_sheet(monkeypatch, fake_sheet):
+    # the side photo is the same flat photo, so every top brick must be found
+    # at its own place: a wrong corner of the brick area would shift it
+    photo = fake_sheet()
+    monkeypatch.setattr(
+        bricks, "brick_masks", lambda area, model=None: _red_pixels(area)
+    )
+    tops = bricks_on_sheet(photo)
+    projected = []
+    monkeypatch.setattr(bricks, "load_yolo", lambda model=None: _NoMasks())
+    monkeypatch.setattr(
+        bricks,
+        "_good_side_mask",
+        lambda mask, crop, H, ix0, iy0, tx, ty, span: projected.append(
+            (ix0 + tx, iy0 + ty)
+        ),
+    )
+    bricks.side_brick_crops(photo, tops)
+
+    centres = [np.argwhere(m).mean(axis=0)[::-1] for m in _red_pixels(photo)]
+    assert len(centres) == 2
+    assert np.allclose(sorted(projected), sorted(map(tuple, centres)), atol=2)
+
+
+class _NoMasks:
+    """A YOLO that finds nothing: side_brick_crops then uses brick_mask."""
+
+    def predict(self, *args, **kwargs):
+        from types import SimpleNamespace
+
+        return [SimpleNamespace(masks=None)]
+
+
+def test_yolo_sees_bricks_as_big_as_in_training_on_every_sheet():
+    from legorec.segment.sheet import AREAS_MM, PX_PER_MM
+
+    for x0, x1, y0, y1 in AREAS_MM.values():
+        long_mm = max(x1 - x0, y1 - y0)
+        area = np.zeros(((y1 - y0) * PX_PER_MM, (x1 - x0) * PX_PER_MM, 3), np.uint8)
+        imgsz = bricks._imgsz_for(area)
+        assert imgsz % 32 == 0
+        assert imgsz / long_mm == pytest.approx(768 / 155, rel=0.03)
+    assert bricks._imgsz_for(np.zeros((1240, 1080, 3), np.uint8)) == 768  # v2
 
 
 def test_touching_flags_detects_adjacent_bricks_only():

@@ -10,6 +10,7 @@ Unknown term? See [How to read this log](#how-to-read-this-log).
 
 **Contents:** [Where we stand](#where-we-stand) ·
 [How to read this log](#how-to-read-this-log) ·
+[2026-12-22 (2)](#2026-12-22-2-yolo-input-size-for-the-larger-v3-sheets) ·
 [2026-12-22](#2026-12-22-fine-tuning-on-our-own-sheet-photos) ·
 [2026-12-21](#2026-12-21-stage-2-class-expansion-41--79-parts-and-width48-backbone) ·
 [2026-12-20 (3)](#2026-12-20-3-synthetic-touching-brick-yolo-touching_v1-and-aruco-fallback) ·
@@ -31,7 +32,7 @@ Unknown term? See [How to read this log](#how-to-read-this-log).
 
 ## Where we stand
 
-State after the entry of 2026-12-22. Please update this section when you
+State after the entry of 2026-12-22 (2). Please update this section when you
 add an entry.
 
 Since 2026-11-21 `main` only keeps the team's training pipeline (now
@@ -201,6 +202,8 @@ only.
 
 **Open**
 
+- [ ] Take test photos on the printed v3 sheets (A4 and A3): so far they are
+      only tested with drawn sheets (2026-12-22 (2)).
 - [ ] Evaluate the fine-tuned models (`773ry4ov`, `mh7qjhqt`, `dabeovu1`) on
       a new session with other bricks before one becomes the default
       (2026-12-22).
@@ -315,6 +318,34 @@ Code versions in the column *Code*:
 | clean162 + m2 | 162/162 hand-corrected YOLO train labels, 3-marker fallback, `--side` 2-view fusion ([#72](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/72)), `MASK_VERSION = 2` background-mask check in `single.py` ([#73](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/73)), multi-pose `SizePrior.fit_multipose()` replacing `fill_from_nominal()` ([#74](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/74), [#75](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/75)). |
 | touching + aruco | Synthetic touching-brick YOLO (`touching_v1`) as `models/bricks_yolo.pt`, refitted `data/reference/part_sizes.csv`, and relaxed CLAHE + unsharp ArUco fallback in `sheet.py` (`_detect_markers`). |
 | stage2-79 | Exclusive brick masks, side-mask quality gate, occlusion-aware `SizePrior`, multi-side fusion ([#79](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/79), [#80](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/80)), and 79-part Stage 2 splits / configs / `part_sizes.csv`. Current code. |
+
+## 2026-12-22 (2): YOLO input size for the larger v3 sheets
+
+**Question:** YOLO shrinks the whole brick area to 768 px. On the A3 sheet
+(300 mm instead of 155 mm long) bricks are then only half as big as in
+training. Does it still find them?
+
+**Setup:** no photos on v3 sheets exist yet, so this is a simulation: the
+warped brick areas of the 14 hand-corrected v2 `val` photos (40 bricks) pasted
+into the middle of an empty area of the v3 size. `touching_v1`, no training.
+
+**Result:** every brick is found in every setting, without false positives.
+
+| Brick area | Input size | IoU ≥ 0.9 | Mean IoU |
+|---|---:|---:|---:|
+| v2 (as before) | 768 | 0.850 | 0.928 |
+| v3 A4 | 768 | 0.825 | 0.927 |
+| v3 A4 | 992 | 0.825 | 0.928 |
+| v3 A3 | 768 | 0.700 | 0.908 |
+| v3 A3 | 1504 | 0.850 | 0.930 |
+
+**Conclusion:** the input size now grows with the brick area (`_imgsz_for` in
+`bricks.py`), so bricks keep their training size: 768 on v2 (the answers for
+all 258 photos are unchanged), 992 on v3 A4, 1504 on v3 A3. 40 bricks are few,
+but the outline matters, because the size prior measures it.
+
+**Open:** real photos on the v3 sheets. The camera is further away for A3, so
+bricks look slightly smaller in mm: check `part_sizes.csv` on them.
 
 ## 2026-12-22: Fine-tuning on our own sheet photos
 
