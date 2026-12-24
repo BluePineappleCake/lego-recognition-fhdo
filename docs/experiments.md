@@ -10,7 +10,8 @@ Unknown term? See [How to read this log](#how-to-read-this-log).
 
 **Contents:** [Where we stand](#where-we-stand) ·
 [How to read this log](#how-to-read-this-log) ·
-[2026-12-22 (2)](#2026-12-22-2-yolo-input-size-for-the-larger-v3-sheets) ·
+[2026-12-22 (3)](#2026-12-22-3-yolo-input-size-for-the-larger-v3-sheets) ·
+[2026-12-22 (2)](#2026-12-22-2-shadow-robust-yolo-seg-touching_v2) ·
 [2026-12-22](#2026-12-22-fine-tuning-on-our-own-sheet-photos) ·
 [2026-12-21](#2026-12-21-stage-2-class-expansion-41--79-parts-and-width48-backbone) ·
 [2026-12-20 (3)](#2026-12-20-3-synthetic-touching-brick-yolo-touching_v1-and-aruco-fallback) ·
@@ -32,7 +33,7 @@ Unknown term? See [How to read this log](#how-to-read-this-log).
 
 ## Where we stand
 
-State after the entry of 2026-12-22 (2). Please update this section when you
+State after the entry of 2026-12-22 (3). Please update this section when you
 add an entry.
 
 Since 2026-11-21 `main` only keeps the team's training pipeline (now
@@ -199,11 +200,25 @@ only.
     `internet/val`. The gain is only in session `IMG_3415-3577` (0.65 → 0.88);
     `IMG_8817-8922` stays at 0.88. In a check across sessions, parts without
     own photos got worse. Not the default: needs a new session first.
+23. Training `yolo26n-seg` from scratch (`touching_v2`, 80 epochs, `imgsz=768`,
+    hash `1eb781`) with 12 new hand-corrected hard-shadow desk photos
+    (`MIXED_desk_shadow_01..12`, 76 bricks, pinned as `train`) and 550
+    synthetic touching sheets (263 hard directional shadows + 287 soft
+    shadows, 3,629 bricks, zero val/test leakage) keeps unseen `cvat_A` test
+    performance close to `touching_v1` (Box mAP50-95 0.887 → 0.891, Mask
+    mAP50-95 0.842 → 0.838, median IoU 0.933 → 0.925, 0 FP) while raising
+    unseen live desk pairs from 17/31 (55 %) to 26/31 (84 %) with 0 shadow
+    false positives (`pair14` 3/9 → 6/9, `pair13` 4/9 → 8/9, 4-brick cluster
+    3/4 → 4/4, `quad10` 7/9 → 8/9). With `data/reference/part_sizes.csv`
+    refitted on `touching_v2`, default `805swy98` improves on the 54 own test
+    sheet photos from 0.731 to **0.749** top-1 (0.942 → **0.947** top-3,
+    0.833 → **0.852** `photo_top1`). Default `models/bricks_yolo.pt` since
+    2026-12-22.
 
 **Open**
 
 - [ ] Take test photos on the printed v3 sheets (A4 and A3): so far they are
-      only tested with drawn sheets (2026-12-22 (2)).
+      only tested with drawn sheets (2026-12-22 (3)).
 - [ ] Evaluate the fine-tuned models (`773ry4ov`, `mh7qjhqt`, `dabeovu1`) on
       a new session with other bricks before one becomes the default
       (2026-12-22).
@@ -233,8 +248,9 @@ only.
       discarded).
 - [ ] A new photo session as a frozen test (2026-11-21).
 - [ ] Train and evaluate YOLO on photos with touching bricks and piles
-      (first synthetic copy-paste model `touching_v1` adopted on 2026-12-20
-      (3); real pile photos for a formal touching-brick test set still open).
+      (synthetic copy-paste model `touching_v1` adopted on 2026-12-20 (3);
+      replaced by hard-shadow-robust `touching_v2` on 2026-12-22 (2); real
+      pile photos for a formal touching-brick test set still open).
 - [x] Retrain the 41-part Stage 1 shape CNN without letting `clean162_base`
       mask out black bricks on white `internet_photos` backgrounds (`MASK_VERSION = 2`
       in `single.py` + 3-seed retrain `cpdo6z5r`, `vjrecgoe`, `empgx48p`,
@@ -317,9 +333,10 @@ Code versions in the column *Code*:
 | stage1 + 768 | `IMGSZ = 768` in YOLO (`bricks.py`, [#68](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/68)), colour pipeline wired in ([#70](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/70)), 41-part Stage 1 config and LDraw size prior ([#71](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/71)). |
 | clean162 + m2 | 162/162 hand-corrected YOLO train labels, 3-marker fallback, `--side` 2-view fusion ([#72](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/72)), `MASK_VERSION = 2` background-mask check in `single.py` ([#73](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/73)), multi-pose `SizePrior.fit_multipose()` replacing `fill_from_nominal()` ([#74](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/74), [#75](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/75)). |
 | touching + aruco | Synthetic touching-brick YOLO (`touching_v1`) as `models/bricks_yolo.pt`, refitted `data/reference/part_sizes.csv`, and relaxed CLAHE + unsharp ArUco fallback in `sheet.py` (`_detect_markers`). |
-| stage2-79 | Exclusive brick masks, side-mask quality gate, occlusion-aware `SizePrior`, multi-side fusion ([#79](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/79), [#80](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/80)), and 79-part Stage 2 splits / configs / `part_sizes.csv`. Current code. |
+| stage2-79 | Exclusive brick masks, side-mask quality gate, occlusion-aware `SizePrior`, multi-side fusion ([#79](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/79), [#80](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/80)), and 79-part Stage 2 splits / configs / `part_sizes.csv`. |
+| touching_v2 | 12 hand-corrected hard-shadow desk photos (`MIXED_desk_shadow_01..12`, pinned `train`), hard-shadow-robust YOLO-seg `touching_v2` (`1eb781`) as `models/bricks_yolo.pt`, and refitted `data/reference/part_sizes.csv` (branch `segment/yolo-touching-v2`). Current code. |
 
-## 2026-12-22 (2): YOLO input size for the larger v3 sheets
+## 2026-12-22 (3): YOLO input size for the larger v3 sheets
 
 **Question:** YOLO shrinks the whole brick area to 768 px. On the A3 sheet
 (300 mm instead of 155 mm long) bricks are then only half as big as in
@@ -346,6 +363,84 @@ but the outline matters, because the size prior measures it.
 
 **Open:** real photos on the v3 sheets. The camera is further away for A3, so
 bricks look slightly smaller in mm: check `part_sizes.csv` on them.
+
+## 2026-12-22 (2): Shadow-robust YOLO-seg (`touching_v2`)
+
+**Question:** Under harsh directional desk lighting without flash, `touching_v1`
+included attached cast shadows in brick masks. That inflated measured widths in
+`SizePrior`, degraded CNN crops, and occasionally produced shadow false
+positives (e.g. 10 masks for 9 bricks on `pair13`). Can adding a small set of
+hand-corrected hard-shadow desk sheets plus synthetic hard directional shadows
+fix shadow fringes without hurting isolated studio sheets or touching clusters?
+
+**Setup:**
+
+- **New real train photos (`data/splits/sheets.csv`, `data/labels/sheets/`):**
+  12 mixed hard-shadow desk photos (`MIXED_desk_shadow_01..12`, 76 bricks
+  total), corrected by hand in CVAT and pinned strictly as `train` (never
+  `val` or `test`). That brings `sheets.csv` from 246 to 258 rows.
+- **Synthetic touching + hard-shadow data (train-only, zero val/test
+  leakage):** 550 synthetic sheets (3,629 pasted bricks: 263 hard directional
+  shadow sheets + 287 soft shadow sheets) built from 593 brick cutouts across
+  all 174 `train` sheets (`162` original + `12` hard-shadow). Clean Telea
+  inpainted backgrounds came only from the 162 non-`desk_shadow` sheets to
+  avoid large blurred ghost patches from dense shadows.
+- **YOLO training (`touching_v2`):** `yolo26n-seg.yaml` from scratch
+  (`pretrained=False`, 80 epochs, `imgsz=768`, `batch=16`, `cos_lr=True`,
+  `flipud=0.5`, `fliplr=0.5`, `hsv_v=0.45`, `close_mosaic=15`, `seed=0`) on
+  946 train images (`2 × 162` original + `6 × 12` hard-shadow + `550`
+  synthetic). Model selection on the 14 real hand-corrected `cvat_A` `val`
+  photos (best epoch 65: Box mAP50-95 `0.903`, Mask mAP50-95 `0.865`, P `0.999`,
+  R `1.000`). Adopted as `models/bricks_yolo.pt` (hash `1eb781`).
+- **Size prior refit:** rebuilt `data/reference/part_sizes.csv` (154 multipose
+  rows, 79 parts) on `touching_v2` via `scripts/size_check.py --ldraw C:/ldraw`
+  (`sd_long / sd_short` floor `0.050 / 0.071`).
+- **Calibration check:** `scripts/calibrate.py --model models/shape.pt
+  --shared-scale --check-test` (without `--save`) gave a 1-param fit of
+  `0.7675` on `val` (`+0.0283` vs. existing `0.7392`, below our 0.03 update
+  threshold), so `data/reference/calibration.json` stays at `0.7392`.
+
+**Result 1: Real hand-corrected `cvat_A` test set (29 photos, 88 bricks):**
+
+| Model | Val Mask mAP50-95 (14 photos) | Test Box mAP50-95 | Test Mask mAP50-95 | Mean / Med IoU | R@50 / R@75 / R@90 | Dark mean (`L<60`, n=71) | FP |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `touching_v1` | 0.869 | 0.887 | **0.842** | **0.923 / 0.933** | 88 / 88 / 68 | **0.922** | 0 |
+| **`touching_v2`** | 0.865 | **0.891** | 0.838 | 0.916 / 0.925 | 88 / 87 / 63 | 0.914 | **0** |
+
+**Result 2: Unseen live desk tests (all evaluated with calibrated 79-part `models/shape.pt`, `805swy98`):**
+
+| Test set | `touching_v1` | **`touching_v2`** | Notes |
+|---|---:|---:|---|
+| `pair14` (hard side-shadow, no flash, 9 bricks) | 3/9 | **6/9** | Shadow fringes cleanly trimmed (`#1: 13.8×12.2→14.0×9.1`, `#2: 9.6×9.4→8.9×7.7`, `#3: 20.4×10.7→17.4×10.5`, `#4: 22.3×19.2→19.5×19.0`, `#7: 33.8×16.2→33.7×13.4`) |
+| `pair13` (flash, 9 bricks) | 4/9 (10 masks, 1 FP) | **8/9 (9/9 masks, 0 FP)** | Shadow false positive gone |
+| 4-brick touching cluster | 3/4 | **4/4** | Half-buried `3023` now recognised |
+| `quad10` (4-view pile, 9 bricks) | 7/9 | **8/9** | Better mask separation |
+| **Total** | **17/31 (55 %)** | **26/31 (84 %)** | **+29 pp** |
+
+**Result 3: Whole pipeline on 54 held-out shadow-free test sheets (171 bricks, `805swy98`, refitted `part_sizes.csv`):**
+
+| Model | `top1` | `top3` | `top1_k` | `photo_top1` | `macro_f1` |
+|---|---:|---:|---:|---:|---:|
+| `touching_v1` | 0.731 | 0.942 | – | 0.833 | – |
+| **`touching_v2`** | **0.749** | **0.947** | **0.789** | **0.852** | **0.523** |
+
+By session on `touching_v2`: `IMG_3415-3577` 0.75 (127 crops), `IMG_8817-8922`
+0.75 (44 crops). On `val` (27 photos, 87 bricks, from `calibrate.py`):
+`top1` **0.747** (vs. 0.713 on `touching_v1`), `top3` 0.966, `photo_top1`
+**0.926** (vs. 0.889), uncalibrated NLL 0.805 / ECE 0.137, 1-param LOO-CV
+(`0.768`) NLL 0.786 / ECE 0.085. On `test` (check only): uncalibrated NLL
+1.014 / ECE 0.090, 1-param (`0.77`) NLL 0.944 / ECE 0.063.
+
+**Conclusion:** Adopted `touching_v2` as `models/bricks_yolo.pt`. The small
+trade-off on bright studio `cvat_A` test masks (−0.4 pp Mask mAP50-95, +0.4 pp
+Box mAP50-95, −0.007 mean IoU) buys +29 pp on unseen real desk pairs under
+harsh shadows, 0 shadow false positives, and even +1.8 pp top-1 / +1.9 pp
+`photo_top1` on the 54 shadow-free test sheets after refitting `part_sizes.csv`.
+
+**Open:** Remaining misses on `pair14` are top-down geometric ambiguities
+(`3023` plate vs `3004` brick, `6215` slope) that need side height / `solvePnP`
+or a better angled view. A formal hard-shadow test set on the A3 capture sheet
+is still open.
 
 ## 2026-12-22: Fine-tuning on our own sheet photos
 
