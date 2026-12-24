@@ -6,7 +6,7 @@ pipeline.
     crops = bricks_on_sheet(cv2.imread("IMG_3482.jpg"))
 
 YOLO-seg (one class "brick") finds the bricks on the brick area, warped flat
-with the 4 ArUco markers (brick_area). The bbox of a crop is in pixels of that
+with the ArUco markers (brick_area). The bbox of a crop is in pixels of that
 area (PX_PER_MM per mm), not of the raw photo.
 
 Needs Ultralytics (pip install -e .[detect]) and a trained model at
@@ -23,10 +23,11 @@ import cv2
 import numpy as np
 
 from legorec.paths import brick_model_path
-from legorec.segment.sheet import AREA_MM, PX_PER_MM, brick_area, sheet_homography
+from legorec.segment.sheet import AREAS_MM, PX_PER_MM, brick_area, sheet_info
 from legorec.types import BrickCrop
 
 IMGSZ = 768  # as in training (1024 clips long 1x6 bricks at the P3 box limit)
+TRAIN_LONG_PX = 155 * PX_PER_MM  # long side of the brick area in training (v2)
 MARGIN = 25  # pixels around each brick (about 3 mm)
 INSIDE = 0.5  # a mask more than half inside a surer one is dropped
 MIN_SHORT_MM = 3.5  # drops thin border slivers on warped/curved sheets
@@ -80,10 +81,16 @@ def _largest_component(mask: np.ndarray) -> np.ndarray:
     return labels == best
 
 
+def _imgsz_for(area: np.ndarray) -> int:
+    """YOLO input size at which bricks are as big as in training: 768 for a v2
+    sheet, more for the larger v3 sheets (a multiple of 32, as YOLO needs)."""
+    return int(np.ceil(IMGSZ * max(area.shape[:2]) / TRAIN_LONG_PX / 32)) * 32
+
+
 def brick_masks(area: np.ndarray, model=None, conf: float = 0.25) -> list[np.ndarray]:
     """Warped brick area (BGR) -> one boolean mask (area size) per brick."""
     result = load_yolo(model).predict(
-        area, imgsz=IMGSZ, conf=conf, retina_masks=True, verbose=False
+        area, imgsz=_imgsz_for(area), conf=conf, retina_masks=True, verbose=False
     )[0]
     if result.masks is None:
         return []
@@ -164,14 +171,13 @@ def bricks_on_sheet(photo: np.ndarray, model=None) -> list[BrickCrop]:
 def _project_patch_bounds(crop: BrickCrop, H_inv: np.ndarray, img_shape):
     """Project one top-down brick into raw angled-photo patch coordinates.
 
+    H_inv: pixels of the warped brick area -> pixels of the angled photo.
     Returns (ix0, iy0, ix1, iy1, tx, ty, span) with target centre (tx, ty)
     inside the patch.
     """
-    x0_mm, _, y0_mm, _ = AREA_MM
     h_img, w_img = img_shape
-    bx, by, bw, bh = crop.bbox
+    ox, oy, bw, bh = crop.bbox
     ys, xs = np.nonzero(crop.mask)
-    ox, oy = x0_mm * PX_PER_MM + bx, y0_mm * PX_PER_MM + by
     pad = 4 * PX_PER_MM  # 4 mm around the box before projecting
 
     sheet_pts = np.array(
@@ -245,17 +251,13 @@ def _good_side_mask(
     if float(np.hypot(mx.mean() - tx, dy)) / span > MAX_SIDE_DIST:
         return False
 
-    x0_mm, _, y0_mm, _ = AREA_MM
     bx, by, _, _ = top_crop.bbox
-    to_sheet = np.array(
-        [[1, 0, x0_mm * PX_PER_MM + bx], [0, 1, y0_mm * PX_PER_MM + by], [0, 0, 1]],
-        dtype=np.float64,
-    )
+    to_area = np.array([[1, 0, bx], [0, 1, by], [0, 0, 1]], dtype=np.float64)
     to_patch = np.array([[1, 0, -ix0], [0, 1, -iy0], [0, 0, 1]], dtype=np.float64)
     ph, pw = mask.shape
     proj = cv2.warpPerspective(
         top_crop.mask.astype(np.uint8),
-        to_patch @ H_inv @ to_sheet,
+        to_patch @ H_inv @ to_area,
         (pw, ph),
         flags=cv2.INTER_NEAREST,
     )
@@ -287,12 +289,17 @@ def side_brick_crops(
 
     if not top_crops:
         return []
-    H_side = sheet_homography(side_photo, PX_PER_MM)
-    if H_side is None:
+    info = sheet_info(side_photo, PX_PER_MM)
+    if info is None:
         raise ValueError(
             "side photo: fewer than 3 ArUco markers found, cannot match views"
         )
-    H_inv = np.linalg.inv(H_side)
+    H_side, version = info
+    x0_mm, _, y0_mm, _ = AREAS_MM[version]  # the bboxes start at this corner
+    to_sheet = np.array(
+        [[1, 0, x0_mm * PX_PER_MM], [0, 1, y0_mm * PX_PER_MM], [0, 0, 1]], np.float64
+    )
+    H_inv = np.linalg.inv(H_side) @ to_sheet
     yolo = load_yolo(model)
 
     crops = []

@@ -18,7 +18,7 @@ import cv2
 import numpy as np
 
 from legorec.colour.lab import srgb_to_linear
-from legorec.segment.sheet import PX_PER_MM, sheet_info, warp_with
+from legorec.segment.sheet import A3, PX_PER_MM, sheet_info, warp_with
 
 # Grey card on template v2 (x 170-224, y 30-116 mm relative to marker 0),
 # inset by 5 mm on every side so its edges and the paper stay outside.
@@ -32,13 +32,18 @@ PAPER_MM = (-10.0, 15.0, 35.0, 125.0)
 GREY_CARD_MM_V3 = (235.0, 259.0, 28.0, 86.0)
 PAPER_MM_V3 = (-10.0, 15.0, 22.0, 60.0)
 
+# Template v3 A3 (x 337-388, y 26-153 mm, inset by 5 mm; white between ID 10
+# and the ruler)
+GREY_CARD_MM_A3 = (342.0, 383.0, 31.0, 148.0)
+PAPER_MM_A3 = (-10.0, 15.0, 15.0, 29.0)
+
 CARD_REFLECTANCE = 0.18  # share of light the card reflects; check its datasheet
 CLIPPED = 250  # 8-bit value from which a pixel counts as overexposed
 MAX_CARD_TO_PAPER = 0.5  # an 18 % grey card is much darker than the white sheet
 _LUMA = np.array([0.2126, 0.7152, 0.0722])
 
 
-def _card_region(region_mm, version: int):
+def _card_region(region_mm, version: int | str):
     if region_mm is not None:
         return region_mm
     if GREY_CARD_MM is None:
@@ -46,14 +51,14 @@ def _card_region(region_mm, version: int):
             "GREY_CARD_MM is not set yet: measure the grey card on the sheet "
             "(legorec/colour/white_balance.py)"
         )
-    return GREY_CARD_MM_V3 if version == 3 else GREY_CARD_MM
+    return {2: GREY_CARD_MM, 3: GREY_CARD_MM_V3, A3: GREY_CARD_MM_A3}[version]
 
 
 def grey_card(photo: np.ndarray, region_mm=None) -> np.ndarray | None:
     """BGR sheet photo -> the grey card, warped flat, as RGB; or None.
 
-    None if fewer than 3 markers are found. Automatically uses GREY_CARD_MM_V3
-    on template v3 sheets. Raises if GREY_CARD_MM is not set.
+    None if fewer than 3 markers are found. The markers tell which
+    template it is and so where the card is. Raises if GREY_CARD_MM is not set.
     """
     if region_mm is None and GREY_CARD_MM is None:
         raise ValueError(
@@ -114,7 +119,7 @@ def sheet_gains(photo: np.ndarray, region_mm=None) -> np.ndarray:
         )
     H, version = info
     card_mm = _card_region(region_mm, version)
-    paper_mm = PAPER_MM_V3 if version == 3 else PAPER_MM
+    paper_mm = {2: PAPER_MM, 3: PAPER_MM_V3, A3: PAPER_MM_A3}[version]
     card = cv2.cvtColor(warp_with(photo, H, card_mm, PX_PER_MM), cv2.COLOR_BGR2RGB)
     paper = cv2.cvtColor(warp_with(photo, H, paper_mm, PX_PER_MM), cv2.COLOR_BGR2RGB)
     return card_gains(card, paper_rgb=paper)
