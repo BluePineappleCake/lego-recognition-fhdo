@@ -10,6 +10,9 @@ Unknown term? See [How to read this log](#how-to-read-this-log).
 
 **Contents:** [Where we stand](#where-we-stand) ·
 [How to read this log](#how-to-read-this-log) ·
+[2026-12-23 (3)](#2026-12-23-3-height-from-a-second-photo-feasibility) ·
+[2026-12-23 (2)](#2026-12-23-2-renders-from-the-sheet-camera-no-gain) ·
+[2026-12-23](#2026-12-23-long-shadows-in-yolo-training-touching_v21) ·
 [2026-12-22 (3)](#2026-12-22-3-yolo-input-size-for-the-larger-v3-sheets) ·
 [2026-12-22 (2)](#2026-12-22-2-shadow-robust-yolo-seg-touching_v2) ·
 [2026-12-22](#2026-12-22-fine-tuning-on-our-own-sheet-photos) ·
@@ -33,7 +36,7 @@ Unknown term? See [How to read this log](#how-to-read-this-log).
 
 ## Where we stand
 
-State after the entry of 2026-12-22 (3). Please update this section when you
+State after the entry of 2026-12-23 (3). Please update this section when you
 add an entry.
 
 Since 2026-11-21 `main` only keeps the team's training pipeline (now
@@ -212,8 +215,25 @@ only.
     3/4 → 4/4, `quad10` 7/9 → 8/9). With `data/reference/part_sizes.csv`
     refitted on `touching_v2`, default `805swy98` improves on the 54 own test
     sheet photos from 0.731 to **0.749** top-1 (0.942 → **0.947** top-3,
-    0.833 → **0.852** `photo_top1`). Default `models/bricks_yolo.pt` since
-    2026-12-22.
+    0.833 → **0.852** `photo_top1`). Default `models/bricks_yolo.pt` until
+    2026-12-23.
+24. `touching_v2` still took long shadows for bricks. 11 more desk photos plus
+    synthetic shadows up to 160 px long (`touching_v2.1`, hash `8a3716`) cut
+    the false finds on four hard photos from 16 to 4 and lift Mask mAP50-95 on
+    `cvat_A` test from 0.832 to 0.848. Part accuracy on the 54 test photos is
+    unchanged; four live desk scenes drop from 26/31 to 23/31 (missed bricks
+    under flash and in steep views). Default since 2026-12-23.
+25. The fine-tuned shape models help only a little on a new session: 103–105
+    instead of 99 of 135 bricks on 15 desk photos (3 seeds), against 0.75 → 0.88–0.90
+    on the 54 test photos of the old sessions.
+26. Renders of all 79 parts from the real sheet camera position (18,960 images)
+    do not help on our photos: 97–98 of 135 bricks, 100–102 without them. Even
+    on unseen renders of the same kind the CNN stays at 86 %, because many
+    views from straight above look alike.
+27. A second, tilted photo does carry the height (feasibility test, 81 bricks):
+    fitting the exact LDraw shapes to the outlines in both photos lifts the
+    right part names from 61 to 65 with the default CNN and from 62–63 to 72–75
+    with the CNNs fine-tuned on own photos. Not in the pipeline yet.
 
 **Open**
 
@@ -221,7 +241,9 @@ only.
       only tested with drawn sheets (2026-12-22 (3)).
 - [ ] Evaluate the fine-tuned models (`773ry4ov`, `mh7qjhqt`, `dabeovu1`) on
       a new session with other bricks before one becomes the default
-      (2026-12-22).
+      (2026-12-22). Done on 2026-12-23: small gain on
+      the new desk session, but parts without own photos get worse on sheet
+      renders. Not the default.
 - [x] Seeds 0–3 for baseline and size feature on the current code
       (2026-11-11).
 - [x] Contrast stretch seeds 0–2 (2026-11-18 (2); contrast stretch is default
@@ -249,7 +271,8 @@ only.
 - [ ] A new photo session as a frozen test (2026-11-21).
 - [ ] Train and evaluate YOLO on photos with touching bricks and piles
       (synthetic copy-paste model `touching_v1` adopted on 2026-12-20 (3);
-      replaced by hard-shadow-robust `touching_v2` on 2026-12-22 (2); real
+      replaced by hard-shadow-robust `touching_v2` on 2026-12-22 (2) and
+      `touching_v2.1` on 2026-12-23; real
       pile photos for a formal touching-brick test set still open).
 - [x] Retrain the 41-part Stage 1 shape CNN without letting `clean162_base`
       mask out black bricks on white `internet_photos` backgrounds (`MASK_VERSION = 2`
@@ -334,7 +357,177 @@ Code versions in the column *Code*:
 | clean162 + m2 | 162/162 hand-corrected YOLO train labels, 3-marker fallback, `--side` 2-view fusion ([#72](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/72)), `MASK_VERSION = 2` background-mask check in `single.py` ([#73](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/73)), multi-pose `SizePrior.fit_multipose()` replacing `fill_from_nominal()` ([#74](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/74), [#75](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/75)). |
 | touching + aruco | Synthetic touching-brick YOLO (`touching_v1`) as `models/bricks_yolo.pt`, refitted `data/reference/part_sizes.csv`, and relaxed CLAHE + unsharp ArUco fallback in `sheet.py` (`_detect_markers`). |
 | stage2-79 | Exclusive brick masks, side-mask quality gate, occlusion-aware `SizePrior`, multi-side fusion ([#79](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/79), [#80](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/80)), and 79-part Stage 2 splits / configs / `part_sizes.csv`. |
-| touching_v2 | 12 hand-corrected hard-shadow desk photos (`MIXED_desk_shadow_01..12`, pinned `train`), hard-shadow-robust YOLO-seg `touching_v2` (`1eb781`) as `models/bricks_yolo.pt`, and refitted `data/reference/part_sizes.csv` (branch `segment/yolo-touching-v2`). Current code. |
+| touching_v2 | 12 hand-corrected hard-shadow desk photos (`MIXED_desk_shadow_01..12`, pinned `train`), hard-shadow-robust YOLO-seg `touching_v2` (`1eb781`) as `models/bricks_yolo.pt`, and refitted `data/reference/part_sizes.csv` ([#85](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/85)). |
+| touching_v2.1 | 15 more hand-corrected desk photos (`MIXED_desk_shadow_13..27`, 11 `train` / 4 `test`), YOLO-seg `touching_v2.1` (`8a3716`) as `models/bricks_yolo.pt`, refitted `data/reference/part_sizes.csv`, and `--sheet-camera` in `scripts/render_ldraw.py` (branch `segment/yolo-touching-v2.1`). Current code. |
+
+## 2026-12-23 (3): Height from a second photo (feasibility)
+
+**Question:** Straight from above a brick looks like its plate. Can we measure
+the height from the tilted `--side` photo, and does it improve the part names?
+
+**Setup:** 13 desk scenes we already had (2026-12-20 to 2026-12-23), each with
+one top photo and 1–3 tilted ones (32–62°): 81 bricks with a usable side view,
+part and pose labelled by eye. Always the same 9 bricks, and some scenes show
+the same layout (10 different layouts). The camera pose comes from all ArUco
+corners; the focal length (25.8 mm, 35 mm equivalent) from the tilted photos,
+because the files carry no EXIF data.
+
+**Result 1: height.** A box fitted to both outlines gives the height with a
+median error of 2.1 mm, mostly too low (tilt above 45°: 1.6 mm). At a threshold
+of 8 mm, 41 of 47 flat-lying parts are correctly called plate or brick. Added to
+the scores as a single number it does not help (3 names better, 3 worse).
+
+**Result 2: exact shapes.** Every part (79) in 6 resting poses is fitted to the
+outlines of all views, and the remaining error in mm is added to the scores.
+Settings (weight, floor, share of the old size prior) were chosen without the
+layout they are tested on:
+
+| Shape model | Top only | Top + side today | Top + side + exact outlines |
+|---|---:|---:|---:|
+| `805swy98` (default) | 55 | 61 | **65** (6 better, 2 worse) |
+| Fine-tuned on own photos, 3 seeds | 57–59 | 62–63 | **72–75** (11–14 better, 1–2 worse) |
+| Own photos + sheet renders, 3 seeds | 56–57 | 59 | **69–71** (13–14 better, 2–3 worse) |
+
+The outline alone, without any CNN, puts the true part first for 24 of 81 bricks
+from the top photo and for 46 with the side photo.
+
+**Limits:** few bricks, no part without own photos among them, no scene from
+another phone. Wavy paper bends the geometry (one photo is off by up to 6 mm at
+the markers). Parts with nearly the same outline stay open (`3002`/`6215`
+upside down, `3023`/`85984`).
+
+**Conclusion:** Feasible and worth building into `--side`. The tests so far are
+scripts outside the repository.
+
+**Open:** pipeline integration; a fresh set of photo pairs with other parts.
+
+## 2026-12-23 (2): Renders from the sheet camera (no gain)
+
+**Question:** Most wrong names on the desk photos are bricks on their side or
+upright bricks taken for plates. The internet renders already show all poses,
+but from very close: the camera of `render_ldraw.py` is about 3 brick radii
+away, on our photos it is 20–30. Do renders from the real camera position help?
+
+**Setup:**
+
+- **Renders:** new option `--sheet-camera` in `scripts/render_ldraw.py`
+  (straight down from 21.5–35 cm, brick up to 8 cm beside the point below the
+  camera). 79 parts × 120 poses from the drop simulation × 2 views = 18,960
+  images, scaled to 8 px/mm and cut out by `touching_v2.1`. 10 % of the poses
+  (1,874 images) were held out.
+  `--poses 120 --views 2 --sheet-camera --samples 32 --floors petrol grey white
+  --trans-share 0.05 --seed 7`
+- **Training:** short fine-tuning of `805swy98` as on 2026-12-22 (3 epochs, peak
+  learning rate 3e-4, last epoch, seeds 0–2), always with the 13,646 internet
+  photos. **C** (control): nothing else. **R**: + sheet renders. **O**: + own
+  photos (the runs of 2026-12-22). **OR**: + own photos + sheet renders.
+
+**Result 1: our photos,** whole pipeline with `SizePrior`, range over 3 seeds:
+
+| Variant | 15 desk photos (135 bricks) | on their side (58) | Own `val` (87) | Own test (171) | Held-out renders, CNN only |
+|---|---:|---:|---:|---:|---:|
+| `805swy98` | 99 | 41 | 0.724 | 0.749 | 0.768 |
+| C | 100–102 | 41–42 | 0.713–0.724 | 0.737–0.760 | 0.780–0.785 |
+| **R** | 97–98 | 37 | 0.713–0.747 | 0.737 | 0.857–0.862 |
+| O | **103–105** | 41–43 | 0.885–0.897 | 0.877–0.901 | 0.70–0.73 |
+| OR | 98–100 | 39–40 | 0.897–0.920 | 0.901 | 0.855–0.860 |
+
+**Result 2: do parts without own photos suffer?** CNN only, 60 parts without
+own photos, range over 3 seeds:
+
+| | `805swy98` | O | OR |
+|---|---:|---:|---:|
+| Held-out sheet renders: top-1 | 0.766 | 0.711–0.732 | 0.871–0.875 |
+| … wrongly called one of the 19 parts with own photos | 7 % | 13–15 % | 3 % |
+| `internet/val`: top-1 | 0.950 | 0.945–0.949 | 0.945–0.947 |
+
+OR was trained on the same kind of renders, so these numbers favour it.
+
+**Conclusion:** The renders improve renders, not photos. On our photos R is not
+better than the control, on lying bricks it is slightly worse (a lying `3062b`
+is now called `64288`). `805swy98` stays the default. The fine-tuned O models
+forget parts without own photos, which explains why they should not become the
+default either. Even on held-out renders the CNN only reaches 86 %: from
+straight above, a `3003` on its side looks like a `3004`, and a brick like its
+plate. More pictures from above do not fix that, a second view or the height can.
+
+**Open:** height from the `--side` photo; own photos of more parts.
+
+## 2026-12-23: Long shadows in YOLO training (`touching_v2.1`)
+
+**Question:** On a new desk photo with very hard side light, `touching_v2`
+outlined 6 shadows as bricks. Do more real desk photos fix that, or do the
+synthetic shadows have to be longer? They were 14–36 px long, real ones on our
+desk photos about 100–200 px.
+
+**Setup:**
+
+- **New photos:** 15 mixed desk photos (`MIXED_desk_shadow_13..27`, the same 9
+  bricks in new layouts, 135 bricks), corrected by hand in CVAT. Split fixed
+  before the first training: `16, 20, 24, 27` are `test`, the other 11 `train`.
+- **Two trainings,** both with the `touching_v2` recipe (`yolo26n-seg.yaml`
+  from scratch, 80 epochs, `imgsz=768`, seed 0): **A** adds only the 11 new
+  train photos (23 desk sheets × 6), **B** also makes the synthetic hard
+  shadows longer and softer (14–160 px, blur sigma 1.4–6.0).
+- `data/reference/part_sizes.csv` was refitted for each model.
+
+**Result 1: Finding the bricks.** IoU is the mean over all hand-labelled
+bricks. Every model finds every brick on the test photos of this table.
+
+| | `touching_v2` | A | **B = `touching_v2.1`** |
+|---|---:|---:|---:|
+| 4 new desk test photos (36 bricks): IoU / false finds | 0.917 / 2 | 0.929 / 0 | **0.932** / 1 |
+| `cvat_A` test (29 photos, 88 bricks): IoU / false finds | 0.916 / 0 | 0.918 / 0 | **0.920** / 0 |
+| `cvat_A` test: Box / Mask mAP50-95 | 0.887 / 0.832 | – | **0.897 / 0.848** |
+| `cvat_A` val (14 photos): Box / Mask mAP50-95 | 0.902 / 0.865 | – | **0.925 / 0.870** |
+| Problem photo + 2 side views + 1 more desk photo: false finds, counted by eye | 16 | 9 | **4** |
+
+The mAP values of `touching_v2` were measured again with the same script, so
+they differ slightly from the entry of 2026-12-22 (2). The four photos of the
+last row gave us the idea for the longer shadows, so they are not an unbiased
+test.
+
+**Result 2: Naming the parts (`805swy98`).**
+
+| | `touching_v2` | A | **`touching_v2.1`** |
+|---|---:|---:|---:|
+| 54 own test photos (171 bricks): `top1` / `photo_top1` | 0.749 / 0.852 | 0.754 / 0.833 | 0.749 / 0.852 |
+| Own `val` (87 bricks): `top1` / `photo_top1` | 0.747 / 0.926 | 0.736 / 0.889 | 0.724 / 0.889 |
+| 15 new desk photos, right parts per photo summed up | 101/135 | 104/135 | 102/135 |
+| `pair14` / `pair13` / 4-brick cluster / `quad10`, all views | 7 / 8 / 4 / 7 | 7 / 8 / 4 / 6 | 6 / 8 / 4 / 5 |
+| Sum of these four scenes | **26/31** | 25/31 | 23/31 |
+
+**Where `touching_v2.1` is worse:** it misses a flash-lit white brick on
+`quad10` (split into two finds with confidence 0.21 and 0.15, below our 0.25)
+and a small dark `4073` on two steep side views that `touching_v2` finds; on a
+third one it merges it with its neighbour.
+
+**Result 3: What still goes wrong.** Every one of the 135 bricks was labelled
+by eye with part and pose. `805swy98` names 99 of them right (73 %):
+
+| Pose | Right | Typical mistakes |
+|---|---:|---|
+| Upright (studs up) | 11/25 | brick and plate mixed up (`3023`/`3004`, `3003`/`3022`, `3002`/`3021`) |
+| Upside down | 47/52 | `3002` called `6215` |
+| On its side or end | 41/58 | `3003` called `3004`, `3001` called `3010` |
+
+**Result 4: The fine-tuned shape models on this new session.** The three runs
+of 2026-12-22 have not seen these photos. They name 104, 105 and 103 of the 135
+bricks right (`773ry4ov`, `mh7qjhqt`, `dabeovu1`), the default 99.
+
+"Right parts" in Result 2 compares the list of named parts with the list of the
+real parts per photo, so two swapped names go unnoticed. Counted brick by brick,
+`touching_v2.1` gives 99/135, not 102.
+
+**Calibration:** the 1-parameter fit on `val` gives 0.7458 (+0.007), so
+`data/reference/calibration.json` stays at 0.7392.
+
+**Conclusion:** Adopted B as `touching_v2.1` (`models/bricks_yolo.pt`, hash
+`8a3716`): far fewer shadows, slightly better outlines, same part accuracy on
+the 54 test photos. The price is a few missed bricks under flash and in steep
+views. Only one seed per variant, and all new photos show the same 9 bricks.
+
+**Open:** flash-lit and tilted photos in training; a second seed.
 
 ## 2026-12-22 (3): YOLO input size for the larger v3 sheets
 

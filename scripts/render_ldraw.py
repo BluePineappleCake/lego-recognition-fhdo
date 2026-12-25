@@ -127,6 +127,7 @@ FLOORS = [
     ("white", "#FFFFFF", 0.2),
 ]
 LDU = 0.01  # metres per LDraw unit (real: 0.0004; larger is easier for the physics)
+MM = LDU / 0.4  # metres per real millimetre
 MANIFEST_HEADER = ["file", "part", "colour", "floor", "pose_id", "view", "seed"]
 
 
@@ -430,6 +431,27 @@ def place_camera(camera, target, radius, elevation, azimuth):
     bpy.context.view_layer.update()  # otherwise camera.matrix_world is still the old one
 
 
+def place_sheet_camera(camera, target, radius, rng):
+    """The view of a flattened sheet photo: straight down from phone height, the
+    brick anywhere beside the point below the camera (measured on our photos:
+    about 22-29 cm high, bricks up to 8 cm beside it).
+
+    The camera is not turned towards the brick, the lens shift moves the
+    picture there. That is what flattening the sheet does to a photo.
+    """
+    distance = rng.uniform(215, 350) * MM - target.z
+    aside, angle = rng.uniform(0, 80) * MM, rng.uniform(0, 2 * math.pi)
+    dx, dy = aside * math.cos(angle), aside * math.sin(angle)
+    camera.location = target + Vector((dx, dy, distance))
+    camera.rotation_euler = (0, 0, 0)
+    lens, sensor = camera.data, camera.data.sensor_width
+    lens.lens = sensor / 2 * distance / (1.5 * radius)
+    lens.shift_x = -dx * lens.lens / (distance * sensor)
+    lens.shift_y = -dy * lens.lens / (distance * sensor)
+    lens.dof.focus_distance = distance
+    bpy.context.view_layer.update()
+
+
 def randomise_camera(camera, rng):
     """Focal length and depth of field (close-up photos are only partly sharp)."""
     camera.data.lens = rng.uniform(50, 100)
@@ -483,6 +505,11 @@ def parse_args():
         nargs=2,
         default=(25, 88),
         help="camera height range in degrees (90 = straight from above, like our sheet photos)",
+    )
+    parser.add_argument(
+        "--sheet-camera",
+        action="store_true",
+        help="view of a flattened sheet photo (ignores --elevation)",
     )
     parser.add_argument(
         "--floors",
@@ -592,13 +619,16 @@ def render_part(
         azimuth = rng.uniform(0, 2 * math.pi)
         pose_id = 3_000_000_000 + seed * 10
         for view in range(args.views):
-            place_camera(
-                camera,
-                target,
-                radius,
-                min(elevation + math.radians(rng.uniform(-6, 6)), math.radians(89)),
-                azimuth + math.radians(view * rng.uniform(5, 12)),
-            )
+            if args.sheet_camera:
+                place_sheet_camera(camera, target, radius, rng)
+            else:
+                place_camera(
+                    camera,
+                    target,
+                    radius,
+                    min(elevation + math.radians(rng.uniform(-6, 6)), math.radians(89)),
+                    azimuth + math.radians(view * rng.uniform(5, 12)),
+                )
             set_crop(scene, camera, obj, rng.uniform(0.04, 0.15))
             # the same id for every view: data.renders groups the split by it
             name = f"{part}_{colour}_{view}_{pose_id}.jpeg"
