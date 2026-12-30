@@ -10,6 +10,7 @@ Unknown term? See [How to read this log](#how-to-read-this-log).
 
 **Contents:** [Where we stand](#where-we-stand) ·
 [How to read this log](#how-to-read-this-log) ·
+[2026-12-28](#2026-12-28-exact-outlines-in---side) ·
 [2026-12-23 (3)](#2026-12-23-3-height-from-a-second-photo-feasibility) ·
 [2026-12-23 (2)](#2026-12-23-2-renders-from-the-sheet-camera-no-gain) ·
 [2026-12-23](#2026-12-23-long-shadows-in-yolo-training-touching_v21) ·
@@ -36,7 +37,7 @@ Unknown term? See [How to read this log](#how-to-read-this-log).
 
 ## Where we stand
 
-State after the entry of 2026-12-23 (3). Please update this section when you
+State after the entry of 2026-12-28. Please update this section when you
 add an entry.
 
 Since 2026-11-21 `main` only keeps the team's training pipeline (now
@@ -233,12 +234,16 @@ only.
 27. A second, tilted photo does carry the height (feasibility test, 81 bricks):
     fitting the exact LDraw shapes to the outlines in both photos lifts the
     right part names from 61 to 65 with the default CNN and from 62–63 to 72–75
-    with the CNNs fine-tuned on own photos. Not in the pipeline yet.
+    with the CNNs fine-tuned on own photos.
+28. The outlines are now part of `--side` (2026-12-28): 61 → 66 of the same 81
+    bricks with the default CNN, 62–63 → 75 with the fine-tuned ones. The
+    focal length comes from the markers, so it is not tied to one phone. A new
+    pair on the A3 sheet gives 9 of 9 (7 without the outlines).
 
 **Open**
 
-- [ ] Take test photos on the printed v3 sheets (A4 and A3): so far they are
-      only tested with drawn sheets (2026-12-22 (3)).
+- [ ] Take test photos on the printed v3 sheets: A3 has one real photo pair
+      (2026-12-28), A4 is only tested with drawn sheets (2026-12-22 (3)).
 - [ ] Evaluate the fine-tuned models (`773ry4ov`, `mh7qjhqt`, `dabeovu1`) on
       a new session with other bricks before one becomes the default
       (2026-12-22). Done on 2026-12-23: small gain on
@@ -267,7 +272,8 @@ only.
 - [ ] Brick vs plate: estimate 3D brick height from the `--side` photo
       (`solvePnP`) and collect a small 2-view val set (~15–20 pairs) to test
       it (`--side` logit fusion implemented on 2026-12-19; shadow width
-      discarded).
+      discarded). Outlines built in on 2026-12-28; the set of new pairs with
+      other parts is still open.
 - [ ] A new photo session as a frozen test (2026-11-21).
 - [ ] Train and evaluate YOLO on photos with touching bricks and piles
       (synthetic copy-paste model `touching_v1` adopted on 2026-12-20 (3);
@@ -358,7 +364,61 @@ Code versions in the column *Code*:
 | touching + aruco | Synthetic touching-brick YOLO (`touching_v1`) as `models/bricks_yolo.pt`, refitted `data/reference/part_sizes.csv`, and relaxed CLAHE + unsharp ArUco fallback in `sheet.py` (`_detect_markers`). |
 | stage2-79 | Exclusive brick masks, side-mask quality gate, occlusion-aware `SizePrior`, multi-side fusion ([#79](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/79), [#80](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/80)), and 79-part Stage 2 splits / configs / `part_sizes.csv`. |
 | touching_v2 | 12 hand-corrected hard-shadow desk photos (`MIXED_desk_shadow_01..12`, pinned `train`), hard-shadow-robust YOLO-seg `touching_v2` (`1eb781`) as `models/bricks_yolo.pt`, and refitted `data/reference/part_sizes.csv` ([#85](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/85)). |
-| touching_v2.1 | 15 more hand-corrected desk photos (`MIXED_desk_shadow_13..27`, 11 `train` / 4 `test`), YOLO-seg `touching_v2.1` (`8a3716`) as `models/bricks_yolo.pt`, refitted `data/reference/part_sizes.csv`, and `--sheet-camera` in `scripts/render_ldraw.py` (branch `segment/yolo-touching-v2.1`). Current code. |
+| touching_v2.1 | 15 more hand-corrected desk photos (`MIXED_desk_shadow_13..27`, 11 `train` / 4 `test`), YOLO-seg `touching_v2.1` (`8a3716`) as `models/bricks_yolo.pt`, refitted `data/reference/part_sizes.csv`, and `--sheet-camera` in `scripts/render_ldraw.py` ([#86](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/86)). |
+| side outlines | `--side` compares the exact outlines of every part (`legorec.shape.outlines`, `data/reference/part_shapes.json`) instead of the size prior (branch `shape/side-outlines`). Without `--side` nothing changes. Current code. |
+
+## 2026-12-28: Exact outlines in `--side`
+
+**Question:** Does the outline comparison of 2026-12-23 (3) keep its gain when
+it is built into the pipeline, without a fixed focal length and without the
+LDraw library on the computer?
+
+**Setup:** the same 13 desk scenes (81 bricks, always the same 9 parts).
+`legorec.shape.outlines` works like the test, with these differences:
+
+- **Focal length:** not fixed to 25.8 mm any more, but the one that fits the
+  markers of all photos of a scene best (13–80 mm). 11 of 13 scenes give
+  25.5–26.6 mm, the other two 24.0 and 28.2 mm.
+- **Shapes:** `data/reference/part_shapes.json` (62 KB) has the outer corners of
+  all 79 parts. `scripts/size_check.py --ldraw` writes it.
+- **Left and right:** the test script mirrored the parts, so a left wedge plate
+  looked like the right one. Fixed; none of the 9 parts is affected.
+- **Weights:** the outline score replaces the size prior, because the outline
+  contains the size already. Keeping both was worse for all 7 models. The other
+  settings hardly matter (default CNN 64–68 of 81).
+
+**Result:** one run per checkpoint, right part names of 81.
+
+| Shape model | `--side` before | `--side` with outlines |
+|---|---:|---:|
+| `805swy98` (default) | 61 | **66** (6 better, 1 worse) |
+| Fine-tuned on own photos, 3 seeds | 62–63 | **75** (13–14 better, 1 worse) |
+| Own photos + sheet renders, 3 seeds | 59 | **71–73** (15 better, 1–3 worse) |
+
+`find_and_name` on the photos themselves gives the same 66 for the default. The
+outlines alone, without a CNN, name 49. It takes about 0.3–0.6 s per brick.
+
+**New pair on the A3 sheet (2026-12-30):** the first real photos on the printed
+A3 sheet, taken after the code and its weights were fixed. The same 9 parts in a
+new layout, side photo tilted by 41°, true names read off the photos. All 10
+markers and all 9 bricks are found in both photos, with no false find.
+
+| Shape model | Top only | `--side` before | `--side` with outlines |
+|---|---:|---:|---:|
+| `805swy98` (default) | 7/9 | 7/9 | **9/9** |
+| Fine-tuned on own photos, 3 seeds | 6–7/9 | 8/9 | **9/9** |
+
+The grey card is still missing on the sheet, so colours were not tested.
+
+**Limits:** the weights were chosen on the 81 bricks. Chosen without the
+layout they are tested on, the default CNN had 65 (2026-12-23 (3)). Confidences
+are too low for the fine-tuned models (72 % on average, 93 % right).
+
+**Conclusion:** `--side` uses the outlines from now on. Photos without `--side`
+get the same answers as before.
+
+**Open:** new photo pairs with other parts, taken with another phone; then
+decide again whether a fine-tuned model becomes the default.
 
 ## 2026-12-23 (3): Height from a second photo (feasibility)
 

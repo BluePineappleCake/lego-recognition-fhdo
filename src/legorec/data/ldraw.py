@@ -97,14 +97,33 @@ def load_ldraw(root: Path, part: str, hires: bool = True):
     return np.array(vertices), np.array(triangles), description
 
 
-def nominal_size_mm(part_id: str, ldraw: Path) -> tuple[float, float, float]:
-    """(long_mm, short_mm, height_mm) of a part from the local LDraw library."""
+def _part_vertices(part_id: str, ldraw: Path) -> np.ndarray:
+    """Vertices of a part in LDraw units, also if only its a/b variant exists."""
     candidates = [part_id, f"{part_id}b", f"{part_id}a"]
     if part_id.endswith(("a", "b")):
         candidates.append(part_id[:-1])
     for name in candidates:
         if (ldraw / "parts" / f"{name}.dat").is_file():
-            verts, _, _ = load_ldraw(ldraw, name, hires=False)
-            dx, dy, dz = (verts.max(axis=0) - verts.min(axis=0)) * LDRAW_MM_PER_LDU
-            return float(max(dx, dz)), float(min(dx, dz)), float(dy)
+            return load_ldraw(ldraw, name, hires=False)[0]
     raise FileNotFoundError(f"no LDraw .dat found for {part_id} under {ldraw}")
+
+
+def nominal_size_mm(part_id: str, ldraw: Path) -> tuple[float, float, float]:
+    """(long_mm, short_mm, height_mm) of a part from the local LDraw library."""
+    dx, dy, dz = np.ptp(_part_vertices(part_id, ldraw), axis=0) * LDRAW_MM_PER_LDU
+    return float(max(dx, dz)), float(min(dx, dz)), float(dy)
+
+
+def outer_corners_mm(part_id: str, ldraw: Path) -> np.ndarray:
+    """The corners of a part that can touch its convex outline (N x 3, mm).
+
+    z points up (LDraw: y points down). The outermost vertex in each of 2000
+    directions spread evenly over the sphere.
+    """
+    verts = _part_vertices(part_id, ldraw)[:, [0, 2, 1]] * [1, 1, -1]
+    n = np.arange(2000)
+    z, angle = 1 - (2 * n + 1) / 2000, n * np.pi * (3 - 5**0.5)
+    r = np.sqrt(1 - z**2)
+    directions = np.stack([r * np.cos(angle), r * np.sin(angle), z])
+    outermost = np.unique((verts @ directions).argmax(axis=0))
+    return np.unique((verts[outermost] * LDRAW_MM_PER_LDU).round(2), axis=0)

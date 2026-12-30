@@ -168,6 +168,7 @@ class ShapeClassifier:
         crops: list[BrickCrop],
         side_crops: list[BrickCrop | None] | list[list[BrickCrop | None]],
         side_weight: float = 0.5,
+        outlines: np.ndarray | None = None,
     ) -> list[tuple[str, float]]:
         """Combine top-down crops with matched angled-view crops of the same bricks.
 
@@ -177,6 +178,9 @@ class ShapeClassifier:
         `(1 - side_weight) * top + side_weight * side_mean` (bricks without a
         valid side view fall back to top-only). The size prior is applied only
         to the top-down `crops`.
+
+        `outlines` (bricks x parts, from legorec.shape.outlines.outline_scores)
+        replaces the size prior where it is not NaN.
         """
         if not crops:
             return []
@@ -208,9 +212,10 @@ class ShapeClassifier:
             )
         fused = self.cnn_scale * fused
         if self.size_prior is not None:
-            fused = fused + self.prior_scale * self.size_prior.log_likelihood(
-                crops, self.parts
-            )
+            prior = self.prior_scale * self.size_prior.log_likelihood(crops, self.parts)
+            if outlines is not None:
+                prior = np.where(np.isnan(outlines), prior, outlines)
+            fused = fused + prior
         probs = torch.from_numpy(fused).softmax(dim=1)
         top_probs, top_indices = probs.max(dim=1)
         return [

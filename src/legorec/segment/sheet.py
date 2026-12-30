@@ -106,14 +106,11 @@ def _detect_markers(photo):
     return relaxed if len(relaxed) > len(detected) else detected
 
 
-def sheet_info(photo, px_per_mm=PX_PER_MM) -> tuple[np.ndarray, int | str] | None:
-    """Find sheet markers and return (homography, template), or None.
+def marker_points(photo) -> tuple[np.ndarray, np.ndarray, int | str] | None:
+    """(marker corners in mm, the same in photo pixels, template), or None.
 
-    template is a key of AREAS_MM: A3 for the A3 markers (IDs 10-19), 3 when
-    any v3 marker (IDs 4-6) is detected, else 2.
-    Uses the 4 marker centres on a full v2 sheet (matching earlier v2 warps
-    exactly), and all detected marker corners otherwise (3-marker fallback or
-    v3 sheets with up to 10 markers / 40 corners).
+    4 corners per marker, relative to the centre of marker 0 (A3: 10). None
+    means fewer than 3 markers were found. template is a key of AREAS_MM.
     Raises ValueError if `photo` is None (cv2.imread could not read the file).
     """
     if photo is None:
@@ -125,26 +122,31 @@ def sheet_info(photo, px_per_mm=PX_PER_MM) -> tuple[np.ndarray, int | str] | Non
         version, markers_mm = A3, MARKERS_A3_MM
     else:
         version, markers_mm = 3 if max(detected) >= 4 else 2, MARKERS_V3_MM
+    square = np.array([(-1, -1), (1, -1), (1, 1), (-1, 1)]) / 2
+    wanted = [
+        np.add(markers_mm[i], MARKER_SIZES_MM[i] * square) for i in sorted(detected)
+    ]
+    seen = [detected[i] for i in sorted(detected)]
+    return np.concatenate(wanted), np.concatenate(seen), version
 
-    if version == 2 and len(detected) == 4:
-        seen = np.array(
-            [detected[i].mean(axis=0) for i in sorted(detected)], np.float64
-        )
-        wanted = (
-            np.array([MARKERS_MM[i] for i in sorted(detected)], np.float64) * px_per_mm
-        )
-        H, _ = cv2.findHomography(seen, wanted)
-        return (H, version) if H is not None else None
 
-    seen, wanted = [], []
-    for i in sorted(detected):
-        cx, cy = markers_mm[i]
-        half = MARKER_SIZES_MM[i] / 2
-        offsets = ((-half, -half), (half, -half), (half, half), (-half, half))
-        for pt, (dx, dy) in zip(detected[i], offsets):
-            seen.append(pt)
-            wanted.append([(cx + dx) * px_per_mm, (cy + dy) * px_per_mm])
-    H, _ = cv2.findHomography(np.array(seen, np.float64), np.array(wanted, np.float64))
+def sheet_info(photo, px_per_mm=PX_PER_MM) -> tuple[np.ndarray, int | str] | None:
+    """Find sheet markers and return (homography, template), or None.
+
+    template is a key of AREAS_MM: A3 for the A3 markers (IDs 10-19), 3 when
+    any v3 marker (IDs 4-6) is detected, else 2.
+    Uses the 4 marker centres on a full v2 sheet (matching earlier v2 warps
+    exactly), and all detected marker corners otherwise (3-marker fallback or
+    v3 sheets with up to 10 markers / 40 corners).
+    Raises ValueError if `photo` is None (cv2.imread could not read the file).
+    """
+    found = marker_points(photo)
+    if found is None:
+        return None
+    wanted, seen, version = found
+    if version == 2 and len(seen) == 16:  # the 4 centres
+        wanted, seen = (p.reshape(4, 4, 2).mean(axis=1) for p in (wanted, seen))
+    H, _ = cv2.findHomography(seen.astype(np.float64), wanted * px_per_mm)
     return (H, version) if H is not None else None
 
 
