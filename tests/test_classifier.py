@@ -202,6 +202,14 @@ def test_predict_multiview_fuses_scores_and_keeps_top_size_prior(tmp_path):
     single = classifier.predict_multiview(top_crops, side_crops)
     assert multi == single
 
+    # exact outlines replace the size prior, NaN (no side view) keeps it
+    outlines = np.array([[5.0, 0.0], [np.nan, np.nan]])
+    answers = classifier.predict_multiview(
+        top_crops * 2, side_crops * 2, outlines=outlines
+    )
+    assert answers[0] == ("3003", pytest.approx(1 / (1 + np.exp(-5)), abs=1e-4))
+    assert answers[1] == single[0]
+
     with pytest.raises(ValueError, match="side crop"):
         classifier.predict_multiview(top_crops, [])
 

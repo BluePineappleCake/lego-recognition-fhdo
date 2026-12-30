@@ -33,9 +33,9 @@ Photo → Find bricks → Shape (CNN) + Colour → Inventory → "What can I bui
 
 | Step | What happens | Approach | Status |
 |---|---|---|---|
-| Capture | We photograph the bricks | Bricks on a printed capture sheet with ArUco markers, so every photo can be warped flat to the same scale (8 px/mm). Template v2, v3 (A4) and v3 A3 (PDFs in `docs/`) are told apart by their markers | **in use**: 273 sheet photos (246 of 19 parts + 27 mixed hard-shadow desk photos), all on v2; v3 not tested on real photos yet |
+| Capture | We photograph the bricks | Bricks on a printed capture sheet with ArUco markers, so every photo can be warped flat to the same scale (8 px/mm). Template v2, v3 (A4) and v3 A3 (PDFs in `docs/`) are told apart by their markers | **in use**: 273 sheet photos (246 of 19 parts + 27 mixed hard-shadow desk photos), all on v2; v3 A3 tested on one real photo pair, v3 A4 not yet |
 | Find bricks | Each brick is found and cut out | A YOLO-seg model (`touching_v2.1`) with one class "brick", trained by us from scratch on 185 hand-corrected sheets + 550 synthetic hard-shadow & touching-brick sheets (the old colour threshold is in the Git tag `v1-legacy`) | **in use** on separated bricks, harsh desk shadows and small touching clusters; dense piles still open |
-| Shape | Each cut-out gets a part number, e.g. 3001 = brick 2×4 | CNN on greyscale cut-outs, trained on internet photos and renders plus our own renders (79 LEGO parts); a multi-pose LDraw-calibrated size prior (flat + side-lying mm) weighs the answer; optional `--side` multi-view fusion recovers brick height | **in use**: 79 parts (94.9 % internet val / 98.5 % per capture, 74.9 % single-view and 85.2 % per photo on shadow-free `touching_v2.1` sheet test), see [Where we are](#where-we-are) |
+| Shape | Each cut-out gets a part number, e.g. 3001 = brick 2×4 | CNN on greyscale cut-outs, trained on internet photos and renders plus our own renders (79 LEGO parts); a multi-pose LDraw-calibrated size prior (flat + side-lying mm) weighs the answer; optional `--side` photos add the exact outlines of every part, which shows the brick height | **in use**: 79 parts (94.9 % internet val / 98.5 % per capture, 74.9 % single-view and 85.2 % per photo on shadow-free `touching_v2.1` sheet test), see [Where we are](#where-we-are) |
 | Colour | Each brick gets a LEGO colour | White balance with the grey card, then the nearest measured LEGO colour (CIEDE2000) | **in use**: `legorec.colour` + initial 8 measured colours in `data/reference/lego_colours.csv` (more colours & separate-session eval still open) |
 | Inventory | Everything is counted | Part, colour, count + confidence | planned |
 | Sets | We compare the inventory with official sets | Coverage and missing parts per set, using Rebrickable part lists | planned |
@@ -56,7 +56,7 @@ photos without the size prior (84 % with it), see the
 
 ## Where we are
 
-From the [experiment log](docs/experiments.md) (last entry: 2026-12-23 (3)):
+From the [experiment log](docs/experiments.md) (last entry: 2026-12-28):
 
 - **Whole pipeline on our own photos:** YOLO-seg (`touching_v2.1`, trained from
   scratch on 185 hand-corrected train photos including 23 hard-shadow desk
@@ -75,6 +75,11 @@ From the [experiment log](docs/experiments.md) (last entry: 2026-12-23 (3)):
   `touching_v1`), and includes a relaxed ArUco fallback plus multi-side view
   fusion (`--side`) for angled photos. Default model: `805swy98` (79 parts,
   `width=48`).
+- **A second, tilted photo (`--side`) shows the height:** every part is fitted
+  to the outlines in both photos. On 81 bricks this lifts the right names from
+  61 to 66, and from 62–63 to 75 with models fine-tuned on our own photos. A
+  new pair on the A3 sheet goes from 7 to 9 of 9 (always the same 9 parts, so
+  other bricks still have to confirm it).
 - **The sheet gives the size:** every brick is measured in mm (long and short
   side). Weighing the CNN's answer with that size lifts our photos from about
   56 % to 82–84 %, without any training.
@@ -305,7 +310,7 @@ name its LEGO colour if `data/reference/lego_colours.csv` is present.
 
 ```powershell
 python scripts/find_bricks.py data/raw/own_photos/MIXED*/IMG_8844.jpg
-python scripts/find_bricks.py top.jpg --side angled.jpg      # top-down + ~35-45° view
+python scripts/find_bricks.py top.jpg --side angled.jpg      # top-down + ~45-55° view
 python scripts/find_bricks.py photo.jpg --palette data/reference/lego_colours.csv
 python scripts/find_bricks.py photo.jpg --no-shape           # only find bricks (+ colour)
 python scripts/find_bricks.py photo.jpg --no-colour          # skip colour step
@@ -320,6 +325,10 @@ python scripts/find_bricks.py photo.jpg --no-colour          # skip colour step
   `data/reference/part_sizes.csv`). `--no-size-prior` switches it off. After
   new sheet photos, rebuild the 79-part multi-pose table with
   `python scripts/size_check.py --ldraw <path-to-ldraw>` and commit it.
+- With `--side`, the exact outlines of the parts (`data/reference/part_shapes.json`,
+  written by the same command) replace the size prior. Take both photos with
+  the same lens, don't crop them, keep the paper flat and at least 3 markers in
+  the picture. It takes about half a second more per brick.
 
 To evaluate shape models on real photos:
 
@@ -347,8 +356,8 @@ for brick in find_and_name(cv2.imread("IMG_8844.jpg"), palette=palette):
     print(brick.part, f"{brick.confidence:.0%}", colour, brick.crop.bbox)
 ```
 
-Pass `side_photo=cv2.imread("angled.jpg")` as well to fuse a second ~35–45°
-view of the same stationary bricks.
+Pass `side_photo=cv2.imread("angled.jpg")` as well to add a second ~45–55°
+view of the same stationary bricks: it tells a brick from a plate.
 
 - `brick.crop` is a `BrickCrop`: the image, the mask of the brick and its
   position on the sheet (8 px/mm).
@@ -456,6 +465,7 @@ All files, by pipeline step:
 | `src/legorec/shape/model.py` | the CNN and its checkpoint files |
 | `src/legorec/shape/classifier.py` | `ShapeClassifier`: a trained CNN used on new crops (single- and 2-view), with the size prior |
 | `src/legorec/shape/size_prior.py` | multi-pose LDraw-calibrated size prior (flat + side-lying mm) |
+| `src/legorec/shape/outlines.py` | `outline_scores`: which part fits the outlines in the top photo and the `--side` photos (camera position from the markers) |
 | **Training** | |
 | `src/legorec/data/splits.py` | train / val / test files in `data/splits/`, the same for the whole team |
 | `src/legorec/data/renders.py`, `internet.py`, `sheets.py` | the data sources: index, split, sessions |
@@ -479,7 +489,7 @@ All files, by pipeline step:
 | `eval_internet.py`, `eval_own.py` | shape models on the internet photos / on our sheet photos (whole pipeline) |
 | `export_yolo.py`, `cvat_labels.py`, `show_labels.py` | YOLO labels: export, correct by hand in CVAT, check by eye |
 | `render_ldraw.py` | our own renders from the LDraw library (Blender) |
-| `size_check.py` | the size of every part in mm: the table of the size prior |
+| `size_check.py` | the size and the outer corners of every part in mm: the tables of the size prior and the outlines |
 | `calibrate.py` | temperature scaling on `val` sheet photos (`data/reference/calibration.json`) |
 | `show_grey_card.py` | draws where the code looks for the grey card, prints the gains |
 | `measure_colours.py` | our reference colours, measured on train photos |

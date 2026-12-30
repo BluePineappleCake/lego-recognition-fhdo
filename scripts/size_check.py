@@ -12,17 +12,19 @@ Train photos only, so the test photos stay unseen. MIXED photos are left out
 
 With --ldraw PATH, parts present in data/raw/internet/photos that have no own
 sheet photos yet are filled from their LDraw .dat bounding box calibrated
-against the measured parts (saved with n = 0). Run it again after new photos;
-then commit the table.
+against the measured parts (saved with n = 0). It also writes the outer corners
+of these parts to data/reference/part_shapes.json (legorec.shape.outlines).
+Run it again after new photos; then commit the tables.
 """
 
 import argparse
+import json
 from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
 
-from legorec.data.ldraw import nominal_size_mm
+from legorec.data.ldraw import nominal_size_mm, outer_corners_mm
 
 
 def train_sheet_crops() -> dict[str, list]:
@@ -45,6 +47,23 @@ def train_sheet_crops() -> dict[str, list]:
         except ValueError as error:  # no markers, or the file cannot be read
             print(f"[skip] {photo.group}: {error}")
     return crops_per_part
+
+
+def save_shapes(parts: list[str], ldraw: Path) -> None:
+    """Write part_shapes.json, one line per part."""
+    from legorec.shape.outlines import SHAPES
+
+    lines = [
+        f"  {json.dumps(p)}: {json.dumps(outer_corners_mm(p, ldraw).tolist())}"
+        for p in parts
+    ]
+    source = "Outer corners in mm, from the LDraw Parts Library (ldraw.org, CC BY 4.0)"
+    SHAPES.write_text(
+        f'{{"source": "{source}", "parts": {{\n' + ",\n".join(lines) + "\n}}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    print(f"[done] {len(parts)} parts -> {SHAPES}, commit it")
 
 
 def main():
@@ -77,6 +96,7 @@ def main():
         all_parts = sorted({p for p, d in mm.items() if d} | internet_parts)
         nominal = {p: nominal_size_mm(p, args.ldraw) for p in all_parts}
         prior = SizePrior.fit_multipose(mm, nominal)
+        save_shapes(all_parts, args.ldraw)
     else:
         prior = SizePrior.fit(mm)
 

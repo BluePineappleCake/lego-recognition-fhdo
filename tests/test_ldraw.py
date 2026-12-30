@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from legorec.data.ldraw import load_ldraw, nominal_size_mm
+from legorec.data.ldraw import load_ldraw, nominal_size_mm, outer_corners_mm
 
 
 def _write_fake_ldraw(root):
@@ -50,3 +50,13 @@ def test_nominal_size_mm_computes_exact_dimensions_and_suffix_fallback(tmp_path)
 
     with pytest.raises(FileNotFoundError, match="9999"):
         nominal_size_mm("9999", tmp_path)
+
+
+def test_outer_corners_are_in_mm_with_z_up(tmp_path):
+    _write_fake_ldraw(tmp_path)
+
+    corners = outer_corners_mm("3004", tmp_path)
+
+    assert corners.shape == (8, 3)
+    assert corners.max(axis=0) == pytest.approx([16.0, 8.0, 0.0])
+    assert corners.min(axis=0) == pytest.approx([0.0, 0.0, -9.6])  # LDraw: y is down

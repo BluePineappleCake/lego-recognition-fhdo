@@ -11,7 +11,8 @@ The steps, each in its own module:
     1. warp the sheet flat with its 4 ArUco markers   legorec.segment.sheet
     2. find every brick (YOLO, one class "brick")     legorec.segment.bricks
     3. name its part: a CNN on the grey crop, plus    legorec.shape.classifier
-       the size of the brick in mm (size prior)
+       the size of the brick in mm (size prior) or,
+       with a side photo, its exact outlines          legorec.shape.outlines
     4. its colour: white balance with the grey card,  legorec.colour
        then the nearest LEGO colour (if a palette
        is given)
@@ -28,6 +29,7 @@ import numpy as np
 from legorec.colour import ColourMatch, name_colours, sheet_gains
 from legorec.segment import bricks_on_sheet
 from legorec.segment.bricks import side_brick_crops
+from legorec.shape.outlines import outline_scores
 from legorec.types import BrickCrop
 
 
@@ -60,10 +62,11 @@ def find_and_name(
         colour (step 4). The grey card position must be set
         (legorec.colour.white_balance.GREY_CARD_MM).
     side_photo: optional angled photo (or sequence of angled photos from
-        different sides, ~35-45 deg) of the same stationary bricks on the
-        sheet. Each brick is matched via the sheet homography and all valid
-        side views are fused in the shape CNN while keeping the size prior
-        from the top-down `photo`.
+        different sides, ~45-55 deg) of the same stationary bricks on the
+        sheet, taken with the same lens and not cropped. Each brick is matched
+        via the sheet homography, all valid side views are fused in the shape
+        CNN, and the exact outlines of every part in all photos replace the
+        size prior (if the classifier has one).
 
     Raises ValueError if fewer than 3 markers are found or a photo is None
     (cv2.imread could not read the file).
@@ -78,7 +81,12 @@ def find_and_name(
     )
     if side_photos:
         side_views = [side_brick_crops(sp, crops, brick_model) for sp in side_photos]
-        parts = classifier.predict_multiview(crops, side_views)  # step 3 (multi-view)
+        outlines = None
+        if classifier.size_prior is not None:
+            outlines = outline_scores(
+                photo, side_photos, crops, side_views, classifier.parts
+            )
+        parts = classifier.predict_multiview(crops, side_views, outlines=outlines)
     else:
         parts = classifier.predict(crops)  # step 3
     if palette is None:
