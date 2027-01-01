@@ -99,7 +99,11 @@ From the [experiment log](docs/experiments.md) (last entry: 2026-12-28):
   `scripts/find_bricks.py`, with an initial 8-colour table in
   `data/reference/lego_colours.csv` (measured on petrol + grey card); more
   colours and a separate-session evaluation are next.
-- **Not started:** inventory, sets.
+- **Inventory:** `legorec.inventory` counts the bricks per part and colour;
+  on 28 test photos the number of bricks is always right and the count per
+  part on 17 (61 %), all mistakes from the shape model
+  (`scripts/eval_count.py`, [experiment log](docs/experiments.md)).
+- **Not started:** sets.
 
 Open questions and next steps are at the top of the
 [experiment log](docs/experiments.md).

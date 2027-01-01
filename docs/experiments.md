@@ -10,6 +10,7 @@ Unknown term? See [How to read this log](#how-to-read-this-log).
 
 **Contents:** [Where we stand](#where-we-stand) ·
 [How to read this log](#how-to-read-this-log) ·
+[2026-12-30](#2026-12-30-inventory-count-per-photo) ·
 [2026-12-28](#2026-12-28-exact-outlines-in---side) ·
 [2026-12-23 (3)](#2026-12-23-3-height-from-a-second-photo-feasibility) ·
 [2026-12-23 (2)](#2026-12-23-2-renders-from-the-sheet-camera-no-gain) ·
@@ -366,6 +367,59 @@ Code versions in the column *Code*:
 | touching_v2 | 12 hand-corrected hard-shadow desk photos (`MIXED_desk_shadow_01..12`, pinned `train`), hard-shadow-robust YOLO-seg `touching_v2` (`1eb781`) as `models/bricks_yolo.pt`, and refitted `data/reference/part_sizes.csv` ([#85](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/85)). |
 | touching_v2.1 | 15 more hand-corrected desk photos (`MIXED_desk_shadow_13..27`, 11 `train` / 4 `test`), YOLO-seg `touching_v2.1` (`8a3716`) as `models/bricks_yolo.pt`, refitted `data/reference/part_sizes.csv`, and `--sheet-camera` in `scripts/render_ldraw.py` ([#86](https://github.com/BluePineappleCake/lego-recognition-fhdo/pull/86)). |
 | side outlines | `--side` compares the exact outlines of every part (`legorec.shape.outlines`, `data/reference/part_shapes.json`) instead of the size prior (branch `shape/side-outlines`). Without `--side` nothing changes. Current code. |
+
+## 2026-12-30: Inventory: count per photo
+
+**Question:** Step 5 of the pipeline is the inventory: count the bricks on a
+photo per part (and later per colour). How often is the whole count of a
+photo right, and where do the mistakes come from: finding (YOLO) or naming
+(shape model)?
+
+**Setup:** `legorec.inventory` (`count_bricks`, `compare_inventories`) on the
+output of `find_and_name` (YOLO-seg `touching_v2.1`, shape model `805swy98`
+with the size prior), `main` of 2026-12-30, run on Kaggle. Test photos of
+`sheets.csv` that have a label file in `data/labels/sheets` (the truth for the
+number of bricks); the part comes from the folder; MIXED left out. No colour
+yet (no colour labels per brick). `scripts/eval_count.py` does the same.
+
+**Result** (28 test photos, 85 bricks):
+
+| Level | Right |
+|---|---|
+| number of bricks right (`total`) | **28 / 28** (100 %) |
+| count per part right (`parts`) | **17 / 28** (61 %) |
+| bricks with the right part | 62 / 85 (73 %) |
+
+The 11 wrong photos, all with the right number of bricks:
+
+| Photo | Truth | Counted |
+|---|---|---|
+| 3001_IMG_3487 | 3001 × 4 | 3001 × 2, 3010 × 2 |
+| 3003_IMG_3441 | 3003 × 6 | 3022 × 5, 3003 × 1 |
+| 3003_IMG_3495 | 3003 × 6 | 3004 × 3, 3003 × 2, 44728 × 1 |
+| 3004_IMG_3437 | 3004 × 5 | 3004 × 4, 3040b × 1 |
+| 3004_IMG_3558 | 3004 × 5 | 3004 × 2, 3040b × 2, 3023 × 1 |
+| 3009_IMG_3530 | 3009 × 1 | 3666 × 1 |
+| 3009_IMG_8820 | 3009 × 1 | 15254 × 1 |
+| 3010_IMG_8883 | 3010 × 2 | 3010 × 1, 3659 × 1 |
+| 3021_IMG_8911 | 3021 × 3 | 3002 × 1, 3622 × 1, 3623 × 1 |
+| 3022_IMG_8919 | 3022 × 3 | 3022 × 2, 11477 × 1 |
+| 3622_IMG_8905 | 3622 × 3 | 3622 × 2, 3623 × 1 |
+
+Two kinds of mistakes stand out: a brick named as the plate with the same
+footprint (3003 → 3022, 3009 → 3666, 3622 → 3623; 5 photos) and parts that
+are not on any of our photos (44728, 3040b, 15254, 3659, 11477; 6 photos).
+
+**Conclusion:** counting itself is not the problem: YOLO finds every brick and
+none twice on these 28 photos. All wrong counts come from the shape model.
+A photo is only right if every brick is, so 73 % per brick becomes 61 % per
+photo. Only 28 photos with one part each, so touching bricks and MIXED photos
+are not tested.
+
+**Open:** colour labels per brick for the test photos, then the `exact` level
+(part and colour); MIXED photos need part labels per brick. Once the set to
+build is chosen, allowing only its parts could remove the mistakes with parts
+that are not on our photos.
 
 ## 2026-12-28: Exact outlines in `--side`
 
