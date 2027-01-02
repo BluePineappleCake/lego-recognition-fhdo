@@ -16,7 +16,9 @@ The steps, each in its own module:
     4. its colour: white balance with the grey card,  legorec.colour
        then the nearest LEGO colour (if a palette
        is given)
-    5. inventory, "what can I build?"                  planned: add them here
+    5. inventory: count per part and colour           legorec.inventory
+       (count_bricks on what find_and_name returns)
+    6. "what can I build?"                             planned: add it here
 
 scripts/find_bricks.py runs this on photos and draws the result.
 """
