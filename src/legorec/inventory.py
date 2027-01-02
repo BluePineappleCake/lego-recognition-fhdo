@@ -11,7 +11,9 @@
         print(part, colour, n)            # e.g. 3001 Red 2
 
 The inventory is what "What can I build?" compares with a set list, so its
-keys are the same as Rebrickable's: part number and colour name.
+keys are the same as Rebrickable's: part number and colour name. Two of our 79
+part numbers do not exist there and must be mapped first: 4073 (6141 on
+Rebrickable) and 64288 (cone 1x1).
 
 How we score it (metric on slide 11, "correct count per photo"):
 compare_inventories gives, for one photo, whether

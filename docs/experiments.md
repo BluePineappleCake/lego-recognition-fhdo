@@ -38,7 +38,7 @@ Unknown term? See [How to read this log](#how-to-read-this-log).
 
 ## Where we stand
 
-State after the entry of 2026-12-28. Please update this section when you
+State after the entry of 2026-12-30. Please update this section when you
 add an entry.
 
 Since 2026-11-21 `main` only keeps the team's training pipeline (now
@@ -240,6 +240,10 @@ only.
     bricks with the default CNN, 62–63 → 75 with the fine-tuned ones. The
     focal length comes from the markers, so it is not tied to one phone. A new
     pair on the A3 sheet gives 9 of 9 (7 without the outlines).
+29. The inventory (`legorec.inventory`, 2026-12-30) counts the bricks per part
+    and colour. On 28 labelled test photos the number of bricks is always
+    right and the count per part on 17 (61 %); all mistakes come from the
+    shape model. Colours are not checked yet.
 
 **Open**
 
@@ -379,7 +383,8 @@ photo right, and where do the mistakes come from: finding (YOLO) or naming
 output of `find_and_name` (YOLO-seg `touching_v2.1`, shape model `805swy98`
 with the size prior), `main` of 2026-12-30, run on Kaggle. Test photos of
 `sheets.csv` that have a label file in `data/labels/sheets` (the truth for the
-number of bricks); the part comes from the folder; MIXED left out. No colour
+number of bricks): 28 of 54, the other 26 have no label file and are not
+counted. The part comes from the folder; MIXED left out. No colour
 yet (no colour labels per brick). `scripts/eval_count.py` does the same.
 
 **Result** (28 test photos, 85 bricks):

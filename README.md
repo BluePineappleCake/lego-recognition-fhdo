@@ -56,7 +56,7 @@ photos without the size prior (84 % with it), see the
 
 ## Where we are
 
-From the [experiment log](docs/experiments.md) (last entry: 2026-12-28):
+From the [experiment log](docs/experiments.md) (last entry: 2026-12-30):
 
 - **Whole pipeline on our own photos:** YOLO-seg (`touching_v2.1`, trained from
   scratch on 185 hand-corrected train photos including 23 hard-shadow desk
